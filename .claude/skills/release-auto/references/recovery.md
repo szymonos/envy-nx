@@ -26,6 +26,10 @@ below is one of its subcommands.
 - **HEAD moved** - `resume`, `recut` and `push` refuse if HEAD changed under
   the orchestrator (a manual commit or reset). Inspect `git log`; `abort` and
   `start` fresh if the move was intentional.
+- **Branch renamed** - every verb but `status` and `abort` refuses when the
+  branch is no longer the one `start` ran on. Worktrees share refs, so another
+  session's `git branch -m` renames it without moving HEAD. Check
+  `git worktree list`, rename it back as the error says, and re-run the verb.
 - **Safety backup ref** - `refs/release-backup/<version>` records the pre-recut
   HEAD. It survives a failure for inspection (`git log refs/release-backup/<version>`)
   and is deleted on a clean finish.
