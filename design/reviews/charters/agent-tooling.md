@@ -13,7 +13,7 @@ The agent skills (`.claude/skills/`), subagents (`.claude/agents/`), the rules t
 
 ## What NOT to flag
 
-- **Review skills installed per user** (`~/.claude/skills/second-opinion`, `address-pr-review`) rather than vendored - each skill skips that layer in one line when it is missing.
+- **Review skills installed per user** (the `toolsmith-review` plugin, or a `~/.claude/skills` link) rather than vendored - each skill skips that layer in one line when it is missing.
 - **`release-auto` state and inputs being the agent's own** - `REVIEW.md` Author decisions.
 - **Long SKILL.md judgment sections** - judgment is what earns its tokens; flag procedure left in prose.
 
