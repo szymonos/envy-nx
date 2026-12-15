@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.34.3] - 2026-12-15
+
+### Fixed
+
+- `nx setup` with the nodejs scope no longer prints `npm cafile pin failed` on every run; the pin step called a helper its process could not see, so `~/.npmrc` was never written.
+- The npm `cafile` pin is now written only when `ca-bundle.crt` verifies the corporate proxy, so rootless Linux, whose system store lacks the proxy root, no longer gets a pin that breaks npm.
+
 ## [1.34.2] - 2026-12-15
 
 ### Changed

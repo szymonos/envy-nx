@@ -148,3 +148,6 @@ cross-version upgrade walk.
   and a foreground Bash call stops at 600 s; the 1200 s default is for the background run. (#141)
 - **The repo-less `nx upgrade` fallback writes no `setup.log`** - it never runs `nix/setup.sh`, which owns that log;
   its nix errors reach the terminal only. Persisting them there is not a missed requirement. (#142)
+- **`_cert_probe_pinned` connects directly and loads the default CA directory** - `-no-CApath` is not portable to the
+  LibreSSL `openssl` macOS may resolve, and that directory comes from the same store as `ca-bundle.crt`. `ca-custom.crt`
+  exists only when this direct probe failed, so the direct route is the intercepted one. (#143)
