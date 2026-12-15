@@ -1056,55 +1056,6 @@ print('OK')
   [ "$(git rev-parse HEAD)" = "$before" ]
 }
 
-@test "push gate reports whether the review coda will run" {
-  _seed_plan_and_changes
-  run _py "
-import release
-# The value the agent has to notice is the empty one: it means this push
-# wipes the run, so a coda has nothing left to drive.
-src = open(release.__file__).read()
-assert '\"review_coda\": review_layers(state)' in src, 'gate does not report review_coda'
-print('OK')
-"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *OK* ]]
-}
-
-@test "push gate decision can turn the review coda on" {
-  _seed_plan_and_changes
-  run _py "
-import release
-# A driver launched with --skip-review when the user wanted the review: the
-# flag is otherwise fixed at start and the push wipes state, so without this
-# the only recovery is re-running the whole spine.
-state = {'skip_review': True}
-decision = {'approve': True, 'review': True}
-if decision.get('review'):
-    state['skip_review'] = False
-assert state['skip_review'] is False
-print('OK')
-"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *OK* ]]
-}
-
-@test "push gate decision cannot turn an enabled review coda off" {
-  _seed_plan_and_changes
-  run _py "
-import release
-# One-way by design: forgetting to repeat a flag is likelier than wanting to
-# revoke it, and revoking here would destroy the state the coda runs on.
-state = {'skip_review': False}
-for decision in ({'approve': True}, {'approve': True, 'review': False}):
-    if decision.get('review'):
-        state['skip_review'] = False
-    assert state['skip_review'] is False, decision
-print('OK')
-"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *OK* ]]
-}
-
 @test "push --done on an already-finished run is a no-op, not an error" {
   _seed_plan_and_changes
   rm -rf .release

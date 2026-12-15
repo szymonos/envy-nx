@@ -16,6 +16,10 @@
     "                       spine_complete.",
     "  head_sha             HEAD when the last step finished; resume refuses if",
     "                       HEAD moved underneath the orchestrator (staleness guard).",
+    "  branch               the branch start ran on; every later verb refuses",
+    "                       when a shared-ref rename moved it (guard_branch).",
+    "  plan_written         the agent confirmed the commit plan at a phase-1",
+    "                       resume; kept so a later gate's reply need not repeat it.",
     "  confirmed_covered_set  paths the last recut committed; reconcile reports",
     "                       the delta against it as advisory context.",
     "  second_opinion       reviews run so far (release, fixes); each runs once.",
@@ -29,6 +33,7 @@
   "is_rerun": false,
   "phase": "await_push",
   "head_sha": "0000000000000000000000000000000000000000",
+  "branch": "release/1.16.0",
   "confirmed_covered_set": [
     ".assets/config/bin/wslview",
     ".assets/setup/setup_common.sh",

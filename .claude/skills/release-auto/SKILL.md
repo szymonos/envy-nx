@@ -40,8 +40,7 @@ front: `skip-review` is `--skip-review`. Anything else is an ordinary request.
 ```text
 start        ──► rebase, lint, bump, upgrade     ──► GATE phase1   (exit 10)
                (CHANGELOG, then second-opinion [+ /code-review]; fixes stay uncommitted)
-resume       ──► cspell/changelog checks, recut  ──► GATE push     (exit 10)
-resume       ──► force-push, PR upsert           ──► SPINE_COMPLETE (exit 0)
+resume       ──► cspell/changelog checks, recut, force-push, PR upsert ──► SPINE_COMPLETE (exit 0)
 copilot-review ──► (pr_review.py drive) triage ──► settle ──► only if it fixed something:
                second-opinion --fixes ──► recut + push   (the one round)
 escalations  ──► one AskUserQuestion, at the end ──► rules audit again
@@ -55,9 +54,11 @@ push --done  ──► thread check, post decisions + review costs, label PR, wi
 not the driver's 10 or 4. Run each verb on its own. If a printed gate payload
 looks truncated, read the file its `full_context` names.
 
-**Answer a gate with the `echo '{...}' |` form, never a heredoc** - a
-worktree-isolated session refuses every heredoc command. A decision whose
-values contain an apostrophe goes in a file: `--decision <path>`.
+**Answer a gate with `--decision '{...}'`, the JSON inline** - one bare call
+that an allow rule for the driver matches. Never a heredoc, which a
+worktree-isolated session refuses, nor `echo ... |`, which needs a rule of its
+own. A decision whose values contain an apostrophe goes in a file written with
+the file-writing tool: `--decision <path>`.
 
 Every gate payload carries an `instructions` string - follow it; this file
 covers only the judgment behind it.
@@ -91,8 +92,16 @@ pre-rebase HEAD.
    `<last-tag>` against the working tree, so the bump is in it:
 
    ```bash
-   .claude/skills/release-auto/scripts/release.py second-opinion --caller <your model id>   # Bash timeout 600000
+   .claude/skills/release-auto/scripts/release.py second-opinion --caller <your model id>
    ```
+
+   **Under Claude Code, start it with `run_in_background` and wait for the
+   completion notification**: a foreground call stops at 600 s, and one premium
+   lens can take longer. A headless `claude -p` session is the exception - it
+   kills its background jobs when its turn ends - so stay in the turn there,
+   adding `--timeout 540` under a Bash timeout of 600000. Read the background
+   output file with the Read tool: the harness appends an exit line after the
+   JSON, so a JSON parser rejects the file as it stands.
 
    `--caller` is your own model id (`claude-opus-5-5`, `gpt-6.1-sol`, ...):
    second-opinion reviews with the other model family, and assumes a Claude
@@ -150,35 +159,37 @@ pre-rebase HEAD.
    lines in `trailers`.
 
 ```bash
-echo '{"cspell_add": [], "version_final": "<X.Y.Z>", "plan_written": true}' | .claude/skills/release-auto/scripts/release.py resume --decision -
+.claude/skills/release-auto/scripts/release.py resume --decision '{"cspell_add": [], "version_final": "<X.Y.Z>", "plan_written": true}'
 ```
+
+**This resume pushes.** There is no push gate: an agent approving its own
+push is no oversight, and auto mode's classifier refuses it. So settle
+everything first. With `review_coda` empty in the payload, the push finishes the
+run: ask any escalations held from second-opinion before resuming. If the user
+wants the Copilot review after all, add `"review": true` - this resume is the
+last point it can be turned on.
 
 The driver may gate again before touching git: `cspell` (words the new prose
 introduced) or `changelog` (a bullet over 40 words, or a bump the release does
 not earn - `Added` in a patch that touches `PRODUCT_GLOBS`, or a minor that
 touches none of them). For a version suggestion, ask the
-user; never switch silently. Then it recuts headless and runs `make lint-diff`
-inside the same atomic block. An orphan path or empty group fails before any
-git mutation: fix the plan's globs and resume again.
+user; never switch silently. Then it recuts headless, runs `make lint-diff`
+inside the same atomic block, prints the commit subjects on stderr, force-pushes
+and opens or updates the PR. An orphan path or empty group fails before any git
+mutation: fix the plan's globs and resume again.
 
-### Step 3 - the push gate
+### Step 3 - a failed push
 
-Eyeball `commits` and `pr_body_preview`, then:
-
-```bash
-echo '{"approve": true}' | .claude/skills/release-auto/scripts/release.py resume --decision -
-```
-
-`review_coda: []` means this push finishes the run (and triggers the
-integration tests), so ask any escalations held from second-opinion before
-approving; after an answered fix, run `recut` first - the driver refuses to push
-an uncommitted edit. If the user wants the Copilot review after all, add
-`"review": true` - this gate is the last point it can be turned on.
+A push or PR call that fails after the recut leaves the run at `await_push`:
+fix the cause and retry with `resume --decision '{}'`. It refuses while a
+plan-covered edit is uncommitted - `recut` first.
 
 ### Step 4 - Copilot review coda (skipped with --skip-review)
 
-Runs when `address-pr-review` is installed in `~/.claude/skills/`; without it
-the push gate's `review_coda` is empty and the push finishes the run.
+Runs when `address-pr-review` is installed - as the `toolsmith-review` plugin
+(Claude Code or Copilot CLI) or linked into `~/.claude/skills/`; without it
+the phase-1 payload's `review_coda` is empty and the push finishes the run. A skipped
+layer's `detail` lists every place the driver looked.
 
 ```bash
 .claude/skills/release-auto/scripts/release.py copilot-review   # Bash timeout 540000
@@ -192,7 +203,7 @@ Copilot never reviewed or was asked to does not spend the round - then run
 `copilot-review`. After: the fixes join the round's own and go through its fix
 review and its one push.
 
-It runs `pr_review.py drive` from `~/.claude/skills/address-pr-review/scripts/`,
+It runs `pr_review.py drive` from the installed `address-pr-review`,
 which requests the review only when nobody has (a force-push usually does not
 re-request it), waits, times the round into `.release/reviews.jsonl`, and lists
 every open thread, outdated ones included. Exit 4: re-run it. Exit 10
@@ -203,11 +214,9 @@ was removed, say so and go to the end of the review. Exit 10 `review_triage`:
 triage every thread yourself by **Review triage** below and add one row per
 thread to the decision log, with its `thread` id. Its `why` is also the reply:
 what changed for a fix, why not for a decline, why it no longer applies for a
-resolve-only. An `escalate` leaves `why` empty and its thread open. Then:
-
-```bash
-~/.claude/skills/address-pr-review/scripts/pr_review.py settle .release/decisions.json
-```
+resolve-only. An `escalate` leaves `why` empty and its thread open. Then run
+the `pr_review.py settle .release/decisions.json` command the payload prints,
+with the installed skill's path.
 
 `settle` replies to each thread but an escalation, then resolves it, and never
 resolves one whose reply failed. Run it **before re-cutting**: the force-push
@@ -226,8 +235,10 @@ as what that fix is for, then every finding declined so far with its reason
 under an `Already decided` heading - and run:
 
 ```bash
-.claude/skills/release-auto/scripts/release.py second-opinion --caller <your model id> --fixes .release/fixes-notes.md   # Bash timeout 600000
+.claude/skills/release-auto/scripts/release.py second-opinion --caller <your model id> --fixes .release/fixes-notes.md
 ```
+
+Run it the same way as at phase 1: in the background under Claude Code.
 
 It reviews from the head Copilot reviewed, so only the uncommitted fixes, with
 the CHANGELOG section and your notes as intent. It runs once per published head,
@@ -262,8 +273,8 @@ open finishes with `push --done --force`.
 
 The four calls - `fix`, `decline`, `resolve-only`, `escalate` - the
 decline-becomes-a-rule step, and the escalation question format are the
-triage-rules block in `~/.claude/skills/address-pr-review/SKILL.md` (identical
-in `second-opinion`). Read it before the first triage. A decline that becomes a
+triage-rules block in the installed `address-pr-review/SKILL.md` (identical
+in `second-opinion`); the gate payload names its path. Read it before the first triage. A decline that becomes a
 rule goes in `.github/copilot-instructions.md` (`REVIEW.md` links to it).
 
 A release adds escalation triggers of its own:
@@ -339,9 +350,12 @@ suite on every push, which is why it is applied only now.
 .claude/skills/release-auto/scripts/release.py integration --since <since>   # Bash timeout 600000
 ```
 
-Exit 4: still running - re-run the same command. Exit 0: report the release as
-merge-ready. Exit 1: report each failed workflow's `failed_jobs` and `url` to
-the user and investigate the logs (`gh run view <id> --log-failed`). A fix goes
+It then reads every CI check on the PR into `ci` - the full hook run, the docs
+build and Pester, which the label does not gate - when `address-pr-review` is
+installed. Exit 4: still running - re-run the same command. Exit 0: report the
+release as merge-ready. Exit 1: report each failed workflow's `failed_jobs` and
+`url`, and each `ci.failed` check's `excerpt`, to the user and investigate the
+logs (`log_cmd`, or `gh run view <id> --log-failed`). A fix goes
 through `/release-auto <X.Y.Z> --reopen`; never push past a red run.
 
 ## Bullet style guidelines

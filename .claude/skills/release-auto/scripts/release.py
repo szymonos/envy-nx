@@ -11,7 +11,7 @@ Control flow (decision 1 - sentinel-exit + resume):
   - ``start`` runs mechanical work to the first gate, writes ``.release/state.json``,
     prints ``DECISION_NEEDED\\n<json>`` and exits ``EXIT_GATE`` (10).
   - The agent makes the decision (composes CHANGELOG prose, authors the commit
-    plan, ...), then re-invokes ``resume --decision <src>``.
+    plan, ...), then re-invokes ``resume --decision '{...}'``.
   - The loop ends when a phase completes with no gate: exit 0.
 
 The load-bearing verbs are ``recut`` and ``reconcile``:
@@ -30,7 +30,7 @@ underneath the orchestrator.
 Usage (from the repo root):
     .claude/skills/release-auto/scripts/release.py start --version X.Y.Z [--skip-review]
         [--claude-review]
-    .claude/skills/release-auto/scripts/release.py resume --decision -
+    .claude/skills/release-auto/scripts/release.py resume --decision '{...}'
     .claude/skills/release-auto/scripts/release.py second-opinion [--caller MODEL]
         [--fixes NOTES]
     .claude/skills/release-auto/scripts/release.py copilot-review
@@ -55,6 +55,9 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from review_skills import candidates, skill_dir  # noqa: E402
 
 # -- constants ----------------------------------------------------------------
 
@@ -107,15 +110,14 @@ SECTION_HEADER_RE = re.compile(r"^## \[([^\]]+)\](?:\s*-\s*(\S+))?\s*$")
 SHARED = Path(".claude/skills/release-auto/scripts")
 # Review skills are installed per user, not vendored here. second-opinion adds a
 # review at the phase-1 gate, address-pr-review the Copilot coda after the push.
-SKILLS_DIR = Path.home() / ".claude" / "skills"
-PR_REVIEW_SCRIPT = SKILLS_DIR / "address-pr-review" / "scripts" / "pr_review.py"
-BRIEF_SCRIPT = SKILLS_DIR / "second-opinion" / "scripts" / "review_brief.py"
-RULES_AUDIT_SCRIPT = SKILLS_DIR / "bootstrap-review" / "scripts" / "review_md.py"
+PR_REVIEW_SCRIPT = skill_dir("address-pr-review") / "scripts" / "pr_review.py"
+BRIEF_SCRIPT = skill_dir("second-opinion") / "scripts" / "review_brief.py"
+RULES_AUDIT_SCRIPT = skill_dir("bootstrap-review") / "scripts" / "review_md.py"
 # Each skill carries the same triage-rules block; the gates point at it rather
 # than restate it, since no parity test reaches across repos.
 TRIAGE_RULES = {
-    "second-opinion": SKILLS_DIR / "second-opinion" / "SKILL.md",
-    "copilot-review": SKILLS_DIR / "address-pr-review" / "SKILL.md",
+    "second-opinion": skill_dir("second-opinion") / "SKILL.md",
+    "copilot-review": skill_dir("address-pr-review") / "SKILL.md",
 }
 TRIAGE_SUMMARY = (
     "fix a defect you can point to at a file:line (escalate instead when the only "
@@ -357,6 +359,25 @@ def guard_resume(state: dict) -> None:
             "HEAD moved since the last release step "
             f"(expected {expected[:12]}, found {actual[:12]}). "
             f"Inspect `git log`; re-run `{CLI} start` if this is intentional."
+        )
+    guard_branch(state)
+
+
+def guard_branch(state: dict) -> None:
+    """
+    Refuse to run on a branch other than the one ``start`` ran on.
+
+    Worktrees share refs, so another session's ``git branch -m`` renames this
+    branch under the run without moving HEAD; every remote lookup and the
+    push would then name a branch the PR does not have.
+    """
+    expected = state.get("branch")
+    actual = current_branch() if expected else expected
+    if actual != expected:
+        raise ReleaseError(
+            f"the release runs on '{expected}' but the branch is now '{actual}' - "
+            "renamed under the run (another worktree shares these refs). Check "
+            f"`git worktree list`, then `git branch -m {actual} {expected}`."
         )
 
 
@@ -847,8 +868,15 @@ def emit_gate(kind: str, context: dict, options: list[str]) -> int:
 
 
 def read_decision(src: str) -> dict:
-    """Load a decision payload from a file path, or from stdin when ``src`` is ``-``."""
-    if src == "-":
+    """
+    Load a decision payload: inline JSON, a file path, or stdin when ``src`` is ``-``.
+
+    Inline JSON keeps every answer one bare call that an allow rule for the
+    script matches; ``echo ... |`` needs a rule for ``echo`` too.
+    """
+    if src.lstrip().startswith("{"):
+        raw = src
+    elif src == "-":
         raw = sys.stdin.read()
     else:
         try:
@@ -950,6 +978,7 @@ def phase_start(
         "is_rerun": is_rerun,
         "phase": "await_phase1",
         "head_sha": head_sha(),
+        "branch": current_branch(),
         "confirmed_covered_set": [],
     }
     save_state(state)
@@ -966,8 +995,15 @@ def phase_start(
         "version": version,
         "is_rerun": is_rerun,
         "review": review,
+        # A missing skill turns the review off; say where it was looked for.
+        **(
+            {"review_searched": [str(c) for c in candidates("second-opinion")]}
+            if reviewed and not review
+            else {}
+        ),
         "audit_rules": audit_rules,
         "claude_review": claude_review,
+        "review_coda": review_layers(state),
         "extract": extract,
         "cspell_findings": cspell,
         "diff_name_status": diff,
@@ -1018,7 +1054,16 @@ def phase_start(
         )
         + (
             "Resume with a decision: "
-            '{"cspell_add": [...], "version_final": "X.Y.Z", "plan_written": true}'
+            '{"cspell_add": [...], "version_final": "X.Y.Z", "plan_written": true}. '
+            "The resume re-cuts, lints and pushes, with no further gate. "
+            + (
+                "review_coda is empty, so that push finishes the run: ask the held "
+                f"escalations first ({HELD}). "
+                if not review_layers(state)
+                else ""
+            )
+            + 'If the user asked for the Copilot review, add "review": true - '
+            "this resume is the last point at which it can be turned on."
         )
         + (
             f" trunk.rebased is false: tell the user the branch is not on the latest "
@@ -1091,13 +1136,36 @@ def _cspell_add(words: list[str]) -> None:
         )
 
 
+def subject_lines(messages: list[str]) -> list[str]:
+    """The first line of each commit message, for reports."""
+    return [m.splitlines()[0] if m else m for m in messages]
+
+
 def resume_phase1(state: dict, decision: dict) -> int:
     """
-    Consume the phase-1 decision, run reconcile + recut, stop at the push gate.
+    Consume the phase-1 decision: reconcile, recut, lint-diff, then push.
 
     Adds approved cspell words, refines the re-run reset target, records the
-    confirmed covered set, then recuts (headless) and validates via lint-diff.
+    confirmed covered set, then recuts (headless), validates via lint-diff and
+    pushes. There is no push gate: the agent approving its own push is no
+    oversight, and auto mode's classifier refuses it.
+
+    ``{"review": true}`` turns the coda on for a run started with
+    ``--skip-review``; the push would otherwise wipe the state it runs on.
+    One-way on purpose: omitting the key never turns an enabled coda off.
     """
+    # Saved before any fallible step, so a retry after a failed recut or a
+    # cspell/changelog gate need not repeat them.
+    if decision.get("review"):
+        state["skip_review"] = False
+    if decision.get("plan_written"):
+        state["plan_written"] = True
+    save_state(state)
+    # This resume pushes, so nothing stands behind a half-finished answer.
+    if not state.get("plan_written"):
+        raise ReleaseError(
+            'write .release/commit-plan.json, then resume with "plan_written": true'
+        )
     _cspell_add(decision.get("cspell_add", []))
 
     final = decision.get("version_final", state["version"])
@@ -1134,6 +1202,10 @@ def resume_phase1(state: dict, decision: dict) -> int:
             ["classify-and-resume", "abort"],
         )
 
+    if not changelog_section(final).strip():
+        raise ReleaseError(
+            f"CHANGELOG.md has no ## [{final}] section - compose it before resuming"
+        )
     problems = changelog_problems(
         final,
         changelog_section(final),
@@ -1175,24 +1247,8 @@ def resume_phase1(state: dict, decision: dict) -> int:
     state["head_sha"] = head_sha()
     state["phase"] = "await_push"
     save_state(state)
-
-    context = {
-        "version": final,
-        "commits": subjects,
-        "pr_body_preview": changelog_section(final),
-        "review_coda": review_layers(state),
-        "instructions": (
-            "Review the commit sequence and PR body. Resume with "
-            '{"approve": true} to push + open/update the PR, or {"abort": true}. '
-            "review_coda names the Copilot review when address-pr-review is "
-            "installed in ~/.claude/skills; when it is empty this push finishes "
-            f"the run, so ask the held escalations first ({HELD}); after an "
-            f"answered fix, run `{CLI} recut` before approving. "
-            'If the user asked for the review, add {"review": true} here - '
-            "this gate is the last point at which it can be turned on."
-        ),
-    }
-    return emit_gate("push", context, ["approve", "abort"])
+    print("recut:\n  " + "\n  ".join(subject_lines(subjects)), file=sys.stderr)
+    return resume_push(state, decision)
 
 
 def changelog_problems(version: str, body: str, last: str, paths: list[str]) -> dict:
@@ -1296,28 +1352,25 @@ def _is_ancestor(a: str, b: str) -> bool:
 
 def resume_push(state: dict, decision: dict) -> int:
     """
-    Consume the push decision: force-push, open/update PR, end the spine.
+    Force-push, open/update the PR, end the spine.
 
-    ``{"review": true}`` is settable here because this gate is the last moment
-    before a ``--skip-review`` push wipes the run, and the flag is otherwise
-    fixed at ``start`` - a user who asks for the review after the driver was
-    launched with ``--skip-review`` would otherwise have to re-run the whole
-    spine to get it. One-way on purpose: omitting the key leaves an already
-    enabled coda enabled, so forgetting to repeat it cannot silently wipe the
-    state the coda runs on.
+    Runs straight after the phase-1 recut. When that push fails, the state
+    stays at ``await_push`` and ``resume --decision '{}'`` retries it, taking
+    ``{"review": true}`` as the phase-1 resume does.
     """
     if decision.get("abort"):
         raise ReleaseError("push aborted by decision - nothing pushed")
-    if not decision.get("approve"):
-        raise ReleaseError('push gate needs {"approve": true} or {"abort": true}')
     if decision.get("review"):
         state["skip_review"] = False
-    # An escalation answered at this gate is an edit the cut commits lack.
+        save_state(state)
+    # An edit made after the recut, before a retried push, is one the cut
+    # commits lack.
     stale = uncommitted_covered_paths(load_plan())
     if stale:
         raise ReleaseError(
             "uncommitted changes on plan-covered paths would not be pushed - "
-            f"run `{CLI} recut`, then approve again:\n  " + "\n  ".join(stale)
+            f"run `{CLI} recut`, then `{CLI} resume --decision '{{}}'`:\n  "
+            + "\n  ".join(stale)
         )
 
     _do_push()
@@ -1331,8 +1384,8 @@ def resume_push(state: dict, decision: dict) -> int:
     if not layers:
         return _finish(
             state,
-            "spine complete; no review coda (--skip-review, or no review skill "
-            "installed in ~/.claude/skills).",
+            "spine complete; no review coda (--skip-review, or address-pr-review "
+            "not installed).",
         )
 
     print("SPINE_COMPLETE")
@@ -1513,7 +1566,7 @@ def seed_plan() -> dict:
     return {
         "seeded": True,
         "from": str(PREV_PLAN_FILE),
-        "groups": subjects,
+        "groups": subject_lines(subjects),
         "note": (
             "The previous release's plan has been copied to .release/commit-plan.json. "
             "Re-read it against diff_name_status and edit it - do not resume on it "
@@ -1828,8 +1881,9 @@ def cmd_integration(args: argparse.Namespace) -> int:
     Handle ``release.py integration`` - wait for the labelled runs to finish.
 
     Stateless (``push --done`` already wiped ``.release/``): the runs are found
-    by HEAD's SHA and the trigger time. Exits 0 when every workflow passed, 1
-    when one failed (with the failed job names), ``EXIT_PENDING`` when the
+    by HEAD's SHA and the trigger time. Then reads every CI check on the PR
+    (``ci``). Exits 0 when everything passed, 1 when a workflow or check failed
+    (with the failed job names and log lines), ``EXIT_PENDING`` when the
     timeout ran out first - re-run the same command to keep waiting.
     """
     workflows = integration_workflows()
@@ -1878,8 +1932,30 @@ def cmd_integration(args: argparse.Namespace) -> int:
         report["workflows"][wf]["failed_jobs"] = [
             j["name"] for j in jobs if j.get("conclusion") not in INTEGRATION_PASS
         ]
+    try:
+        ci = pr_checks()
+    except ReleaseError as exc:
+        ci = {"result": "timeout", "error": str(exc)}
+    if ci is not None:
+        report["ci"] = ci
     print(json.dumps(report, indent=2))
-    return EXIT_ERROR if failed else EXIT_OK
+    if failed or (ci or {}).get("result") == "red":
+        return EXIT_ERROR
+    return EXIT_PENDING if (ci or {}).get("result") == "timeout" else EXIT_OK
+
+
+def pr_checks() -> dict | None:
+    """
+    Every CI check on the PR head, each failed one with its job log's failure lines.
+
+    Covers what the label does not gate - the full hook run, the docs build,
+    Pester. Read after the integration runs, the slowest workflows, so no grace
+    wait is needed. ``None`` without address-pr-review, which owns the verb.
+    """
+    if not PR_REVIEW_SCRIPT.is_file():
+        return None
+    payload = _pr_review(["checks", "--grace", "0", "--timeout", "60"])
+    return {k: payload.get(k) for k in ("result", "failed", "pending") if k in payload}
 
 
 # -- review coda --------------------------------------------------------------
@@ -1909,11 +1985,12 @@ def review_layers(state: dict) -> list[str]:
     return ["copilot-review"]
 
 
-def _skip_missing(script: Path) -> int | None:
-    """Report a review layer whose skill is not installed as skipped."""
+def _skip_missing(script: Path, skill: str) -> int | None:
+    """Report a review layer whose skill is not installed, naming where it looked."""
     if script.is_file():
         return None
-    print(json.dumps({"skipped": "skill not installed", "detail": str(script)}))
+    searched = [str(p) for p in candidates(skill)]
+    print(json.dumps({"skipped": "skill not installed", "detail": searched}))
     return EXIT_OK
 
 
@@ -1934,7 +2011,7 @@ def cmd_second_opinion(args: argparse.Namespace) -> int:
     ``-> Approach`` row. Each kind runs once. A missing Copilot CLI (its exit 4)
     skips the layer rather than blocking the release.
     """
-    if (skipped := _skip_missing(BRIEF_SCRIPT)) is not None:
+    if (skipped := _skip_missing(BRIEF_SCRIPT, "second-opinion")) is not None:
         return skipped
     if args.fixes and args.requirements:
         raise ReleaseError(
@@ -1944,6 +2021,7 @@ def cmd_second_opinion(args: argparse.Namespace) -> int:
         if path and not Path(path).is_file():
             raise ReleaseError(f"{flag} {path}: no such file")
     state = load_state()
+    guard_branch(state)
     if args.fixes:
         # One fix review per published head: fixes pushed ahead of the Copilot
         # round leave the round's own fixes a review of their own.
@@ -2044,9 +2122,10 @@ def cmd_copilot_review(args: argparse.Namespace) -> int:
     alone. Exits 0 when clean, ``EXIT_PENDING`` when the wait timed out,
     ``EXIT_GATE`` with threads to triage or a review that cannot run.
     """
-    if (skipped := _skip_missing(PR_REVIEW_SCRIPT)) is not None:
+    if (skipped := _skip_missing(PR_REVIEW_SCRIPT, "address-pr-review")) is not None:
         return skipped
     state = load_state()
+    guard_branch(state)
     review = _pr_review(
         [
             "drive",
@@ -2206,7 +2285,7 @@ def cmd_recut(_args: argparse.Namespace) -> int:
     state["confirmed_covered_set"] = rec["covered"]
     state["head_sha"] = head_sha()
     save_state(state)
-    result = {"recut": subjects}
+    result = {"recut": subject_lines(subjects)}
     if rec["new_covered"] or rec["dropped"]:
         result["reconciled"] = {
             "new_covered": rec["new_covered"],
@@ -2221,7 +2300,7 @@ def cmd_push(args: argparse.Namespace) -> int:
     Handle ``release.py push`` - coda re-push + PR update (+ optional finish).
 
     ``--done`` on a finished run is a no-op, not an error. A ``--skip-review``
-    run wipes its own state at the push gate, and a coda that ends on a clean
+    run wipes its own state at its first push, and a coda that ends on a clean
     review may have already finished - so re-running the documented last step
     landed on "no .release/state.json", which reads as a fault when the release
     had simply already completed.
@@ -2278,13 +2357,37 @@ def cmd_push(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _finish_steps(state: dict) -> str:
+def held_escalations() -> int | None:
+    """
+    How many logged decisions are still ``escalate`` with no answer.
+
+    0 when nothing was logged; ``None`` when the log cannot be read or has the
+    wrong shape, so the caller keeps the full procedure rather than guessing.
+    """
+    if not DECISION_LOG.exists():
+        return 0
+    try:
+        rows = json.loads(DECISION_LOG.read_text()).get("decisions", [])
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(rows, list):
+        return None
+    return sum(
+        1
+        for r in rows
+        if isinstance(r, dict) and r.get("call") == "escalate" and not r.get("why")
+    )
+
+
+def _finish_steps(state: dict, *, from_log: bool = False) -> str:
     """
     The end of a reviewed release: escalations, the rules audit, ``push --done``.
 
     The rules are audited again here because a rule a decline added during the
     Copilot round arrived after the phase-1 audit, and only now does the PR
-    number exist for its citation.
+    number exist for its citation. ``from_log`` shortens the escalation step
+    to one line when the decision log holds none: after a push the log is
+    complete, while at a triage gate the agent has yet to write it.
     """
     audit = (
         f"audit the review rules again - run `{RULES_AUDIT_SCRIPT} audit`, fix "
@@ -2295,8 +2398,14 @@ def _finish_steps(state: dict) -> str:
         if state.get("audit_rules")
         else ""
     )
+    held = held_escalations() if from_log else None
+    ask = (
+        f"no escalation is held in {DECISION_LOG}, so nothing to ask"
+        if held == 0
+        else f"ask the held escalations ({HELD})"
+    )
     return (
-        f"ask the held escalations ({HELD}); {audit}if an answered fix, the audit "
+        f"{ask}; {audit}if an answered fix, the audit "
         f"or a rule added this round changed any file, run `{CLI} recut` + "
         f"`{CLI} push`, with no further review round; then finish with "
         f"`{CLI} push --done` (`--force` when a thread is deliberately left "
@@ -2306,7 +2415,7 @@ def _finish_steps(state: dict) -> str:
 
 def _coda_next(left: int, layers: list[str], state: dict) -> str:
     """What the coda does after a push, given its fix cycles and review layers."""
-    finish = _finish_steps(state)
+    finish = _finish_steps(state, from_log=True)
     if "copilot-review" not in layers:
         return finish[0].upper() + finish[1:] + "."
     # An answered escalation is the author's decision; another round would only
@@ -2450,7 +2559,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_resume = sub.add_parser("resume", help="Feed a gate decision and continue")
     p_resume.add_argument(
-        "--decision", required=True, help="Path to decision JSON, or '-' for stdin"
+        "--decision",
+        required=True,
+        help="Decision JSON inline ('{...}'), a path to it, or '-' for stdin",
     )
     p_resume.set_defaults(func=cmd_resume)
 
@@ -2489,7 +2600,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Your own model id; the review runs on the other model family",
     )
     p_second.add_argument(
-        "--timeout", type=int, default=540, help="Seconds per lens pass (default 540)"
+        "--timeout",
+        type=int,
+        default=1200,
+        help="Seconds per lens pass (default 1200; run it in the background)",
     )
     p_second.set_defaults(func=cmd_second_opinion)
 
@@ -2527,7 +2641,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     # File arguments name the caller's directory; resolve them before the chdir.
-    if getattr(args, "decision", "-") != "-":
+    decision = getattr(args, "decision", "-")
+    if decision != "-" and not decision.lstrip().startswith("{"):
         args.decision = str(Path(args.decision).resolve())
     for name in ("requirements", "fixes"):
         if getattr(args, name, None):

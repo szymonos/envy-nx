@@ -517,10 +517,131 @@ def test_open_threads_without_the_sibling_skill_is_unknown(
 BOTH = ["second-opinion", "copilot-review"]
 
 
-def test_review_scripts_live_in_the_user_skills_dir() -> None:
-    """The review skills are installed per user, never vendored in the repo."""
-    skills = Path.home() / ".claude" / "skills"
-    assert release.SKILLS_DIR == skills
+def _write_json(path: Path, data: object) -> None:
+    import json
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+
+
+def _skill(root: Path, name: str = "second-opinion") -> Path:
+    """Create ``root/skills/<name>/SKILL.md`` and return the skill folder."""
+    folder = root / "skills" / name
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").touch()
+    return folder
+
+
+def _claude_plugin(home: Path, source: str, checkout: Path, cache: Path) -> None:
+    """Record toolsmith-review as Claude Code's installer writes it."""
+    plugins = home / ".claude/plugins"
+    entry = {
+        "installPath": str(cache),
+        "entryDeclarations": {"relativeSource": "./plugins/toolsmith-review"},
+    }
+    _write_json(
+        plugins / "installed_plugins.json",
+        {"version": 2, "plugins": {"toolsmith-review@market": [entry]}},
+    )
+    _write_json(
+        plugins / "known_marketplaces.json",
+        {"market": {"source": {"source": source}, "installLocation": str(checkout)}},
+    )
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An empty HOME with no Copilot override."""
+    monkeypatch.delenv("COPILOT_HOME", raising=False)
+    return tmp_path / "home"
+
+
+def test_a_skills_link_wins_over_the_plugin(home: Path, tmp_path: Path) -> None:
+    """Claude Code runs the ~/.claude/skills copy, so the driver does too."""
+    checkout = tmp_path / "checkout"
+    _skill(checkout / "plugins/toolsmith-review")
+    _claude_plugin(home, "directory", checkout, tmp_path / "cache")
+    link = _skill(home / ".claude")
+
+    assert release.skill_dir("second-opinion", home) == link
+
+
+def test_a_directory_plugin_is_read_from_the_checkout(
+    home: Path, tmp_path: Path
+) -> None:
+    """installPath is a stale snapshot for a checkout install; the checkout is live."""
+    checkout, cache = tmp_path / "checkout", tmp_path / "cache"
+    live = _skill(checkout / "plugins/toolsmith-review")
+    _skill(cache)
+    _claude_plugin(home, "directory", checkout, cache)
+
+    assert release.skill_dir("second-opinion", home) == live
+
+
+def test_a_github_plugin_is_read_from_install_path(home: Path, tmp_path: Path) -> None:
+    """A plugin copied from a GitHub marketplace lives where installPath says."""
+    cache = tmp_path / "cache"
+    copied = _skill(cache)
+    _claude_plugin(home, "github", tmp_path / "nowhere", cache)
+
+    assert release.skill_dir("second-opinion", home) == copied
+
+
+@pytest.mark.parametrize("source", ["directory", "github"])
+def test_the_copilot_plugin_resolves(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """Copilot records only the marketplace; the plugin folder is derived from it."""
+    copilot = tmp_path / "copilot"
+    monkeypatch.setenv("COPILOT_HOME", str(copilot))
+    market = tmp_path / "market"
+    _write_json(
+        copilot / "settings.json",
+        {
+            "enabledPlugins": {"toolsmith-review@m": True},
+            "extraKnownMarketplaces": {
+                "m": {"source": {"source": source, "path": str(market)}}
+            },
+        },
+    )
+    _write_json(
+        market / ".claude-plugin/marketplace.json",
+        {"plugins": [{"name": "toolsmith-review", "source": "./plugins/tr"}]},
+    )
+    if source == "directory":
+        expected = _skill(market / "plugins/tr")
+    else:
+        expected = _skill(copilot / "installed-plugins/m/toolsmith-review")
+
+    assert release.skill_dir("second-opinion", home) == expected
+
+
+def test_no_marketplace_record_means_no_plugin(home: Path, tmp_path: Path) -> None:
+    """Without it a checkout install cannot be told from a copy; the cache is stale."""
+    cache = tmp_path / "cache"
+    _skill(cache)
+    _claude_plugin(home, "directory", tmp_path / "checkout", cache)
+    (home / ".claude/plugins/known_marketplaces.json").unlink()
+
+    assert release.candidates("second-opinion", home) == [
+        home / ".claude/skills/second-opinion"
+    ]
+
+
+@pytest.mark.parametrize("record", [None, "{not json", '{"plugins": []}'])
+def test_a_missing_or_malformed_record_means_no_plugin(
+    home: Path, record: str | None
+) -> None:
+    """No plugin record is "not installed", never a traceback."""
+    if record is not None:
+        path = home / ".claude/plugins/installed_plugins.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(record)
+
+    assert release.candidates("second-opinion", home) == [
+        home / ".claude/skills/second-opinion"
+    ]
+    assert not (release.skill_dir("second-opinion", home) / "SKILL.md").exists()
 
 
 @pytest.mark.parametrize(
@@ -553,7 +674,10 @@ def test_a_layer_without_its_skill_is_skipped(
     func = release.build_parser().parse_args([verb])
 
     assert func.func(func) == 0
-    assert json.loads(capsys.readouterr().out)["skipped"] == "skill not installed"
+    out = json.loads(capsys.readouterr().out)
+    assert out["skipped"] == "skill not installed"
+    # Every searched place is named, so a moved skill reads as moved.
+    assert str(Path.home() / ".claude/skills") in out["detail"][0]
 
 
 # -- changelog_problems: the pre-recut changelog gate ---------------------------
@@ -1026,6 +1150,27 @@ def test_cmd_integration_exit_codes(
     assert release.cmd_integration(args) == expected
 
 
+@pytest.mark.parametrize(
+    ("ci", "expected"), [("green", 0), ("none", 0), ("red", 1), ("timeout", 4)]
+)
+def test_cmd_integration_reads_the_pr_checks(
+    monkeypatch: pytest.MonkeyPatch, ci: str, expected: int
+) -> None:
+    """A red check the label does not gate - the docs build, say - is no merge-ready."""
+    _install_skills(release.PR_REVIEW_SCRIPT)
+    monkeypatch.setattr(release, "integration_workflows", lambda: ["a.yml"])
+    monkeypatch.setattr(release, "head_sha", lambda: "abc")
+    monkeypatch.setattr(
+        release, "integration_runs", lambda *_a: {"a.yml": _run("completed", "success")}
+    )
+    monkeypatch.setattr(release, "_pr_review", lambda _a: {"result": ci, "failed": []})
+    args = release.build_parser().parse_args(
+        ["integration", "--since", "2026-01-01T00:00:00Z", "--timeout", "0"]
+    )
+
+    assert release.cmd_integration(args) == expected
+
+
 def test_integration_runs_never_selects_a_skipped_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1401,7 +1546,31 @@ def test_coda_next_reads_held_escalations_from_the_log(
     left: int, layers: list[str]
 ) -> None:
     """Escalations outlive the agent's context, so every finish names their store."""
+    import json
+
+    release.DECISION_LOG.parent.mkdir(parents=True, exist_ok=True)
+    release.DECISION_LOG.write_text(
+        json.dumps({"decisions": [{"call": "escalate", "why": ""}]})
+    )
     assert "whose call is still escalate" in release._coda_next(left, layers, {})
+
+
+def test_coda_next_skips_the_procedure_when_nothing_is_held() -> None:
+    """The long procedure is printed only when the log holds something to ask."""
+    import json
+
+    release.DECISION_LOG.parent.mkdir(parents=True, exist_ok=True)
+    release.DECISION_LOG.write_text(
+        json.dumps({"decisions": [{"call": "escalate", "why": "user: leave"}]})
+    )
+    text = release._coda_next(1, ["copilot-review"], {})
+    assert (
+        "no escalation is held" in text and "whose call is still escalate" not in text
+    )
+    release.DECISION_LOG.write_text(
+        json.dumps({"decisions": [{"call": "escalate", "why": ""}]})
+    )
+    assert len(text) < len(release._coda_next(1, ["copilot-review"], {})) - 400
 
 
 def test_coda_next_without_the_copilot_layer_finishes() -> None:
@@ -1418,7 +1587,7 @@ def test_finish_audits_the_rules_again_only_when_the_run_audits_them(
     text = release._finish_steps({"audit_rules": audit})
     assert ("audit the review rules again" in text) is audit
     assert ("'(#<PR>)'" in text) is audit
-    assert text.index("held escalations") < text.index("push --done")
+    assert text.index("escalation") < text.index("push --done")
 
 
 # -- second-opinion: a thin wrapper over review_brief.py run --------------------
@@ -1568,16 +1737,16 @@ def test_each_published_head_gets_its_own_fix_review(
     assert release.cmd_second_opinion(args) == 0
 
 
-def test_push_gate_refuses_an_edit_the_cut_commits_lack(
+def test_push_refuses_an_edit_the_cut_commits_lack(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An escalation answered at the gate must be recut, not pushed past."""
+    """An edit made before a retried push must be recut, not pushed past."""
     monkeypatch.setattr(release, "load_plan", lambda: {"groups": []})
     monkeypatch.setattr(release, "uncommitted_covered_paths", lambda _p: ["a.sh"])
     monkeypatch.setattr(release, "_do_push", lambda: pytest.fail("pushed"))
 
     with pytest.raises(release.ReleaseError, match="recut"):
-        release.resume_push({"version": "1.2.3"}, {"approve": True})
+        release.resume_push({"version": "1.2.3"}, {})
 
 
 @pytest.mark.parametrize(
@@ -1638,5 +1807,266 @@ def test_push_runs_the_coda_only_with_a_review_skill(
     )
 
     state = {"version": "1.2.3", "skip_review": False}
-    assert release.resume_push(state, {"approve": True}) == 0
+    assert release.resume_push(state, {}) == 0
     assert ("msg" in seen) is finished
+
+
+# -- the phase-1 resume pushes; decisions arrive inline ---------------------------
+
+
+def _stub_phase1(monkeypatch: pytest.MonkeyPatch, pushed: list) -> None:
+    """Stub everything resume_phase1 touches, recording the push call."""
+    for name in ("_cspell_add", "save_state"):
+        monkeypatch.setattr(release, name, lambda *_a, **_k: None)
+    monkeypatch.setattr(release, "_cspell_scan", lambda: [])
+    monkeypatch.setattr(release, "changelog_section", lambda _v: "### Fixed\n- a")
+    monkeypatch.setattr(release, "tracked_and_untracked", lambda _r: [])
+    monkeypatch.setattr(release, "load_plan", lambda: {"groups": []})
+    monkeypatch.setattr(release, "_resolve_reset_target", lambda _s, _p: "v1.2.2")
+    monkeypatch.setattr(release, "recut", lambda *_a, **_k: ["fix: a"])
+    monkeypatch.setattr(release, "head_sha", lambda: "abc")
+    monkeypatch.setattr(
+        release, "resume_push", lambda s, d: pushed.append((dict(s), d)) or 0
+    )
+
+
+def test_the_phase1_resume_pushes_without_a_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The agent approving its own push is no oversight; auto mode refuses it."""
+    pushed: list = []
+    _stub_phase1(monkeypatch, pushed)
+    state = {"version": "1.2.3", "last_tag": "v1.2.2", "skip_review": False}
+
+    assert release.resume_phase1(state, {"plan_written": True}) == 0
+    assert len(pushed) == 1
+    assert pushed[0][0]["phase"] == "await_push"
+
+
+@pytest.mark.parametrize(
+    ("skip", "decision", "skip_after"),
+    [
+        (True, {"review": True}, False),  # asked for after a --skip-review start
+        (False, {}, False),  # omitting the key never turns it off
+        (False, {"review": False}, False),
+        (True, {}, True),
+    ],
+)
+def test_review_turns_on_at_the_phase1_resume_only_one_way(
+    monkeypatch: pytest.MonkeyPatch, skip: bool, decision: dict, skip_after: bool
+) -> None:
+    """The push would wipe the run, so this resume is the last chance to add it."""
+    pushed: list = []
+    _stub_phase1(monkeypatch, pushed)
+    state = {"version": "1.2.3", "last_tag": "v1.2.2", "skip_review": skip}
+
+    release.resume_phase1(state, {"plan_written": True, **decision})
+    assert pushed[0][0]["skip_review"] is skip_after
+
+
+@pytest.mark.parametrize(
+    ("decision", "section", "match"),
+    [
+        ({}, "### Fixed\n- a", "plan_written"),
+        ({"plan_written": True}, "", "no ## \\[1.2.3\\] section"),
+    ],
+)
+def test_the_phase1_resume_refuses_a_half_finished_answer(
+    monkeypatch: pytest.MonkeyPatch, decision: dict, section: str, match: str
+) -> None:
+    """With no push gate behind it, a missing plan or section is caught before git."""
+    pushed: list = []
+    _stub_phase1(monkeypatch, pushed)
+    monkeypatch.setattr(release, "changelog_section", lambda _v: section)
+    monkeypatch.setattr(release, "recut", lambda *_a, **_k: pytest.fail("recut"))
+    state = {"version": "1.2.3", "last_tag": "v1.2.2", "skip_review": False}
+
+    with pytest.raises(release.ReleaseError, match=match):
+        release.resume_phase1(state, decision)
+    assert not pushed
+
+
+def test_a_retried_push_keeps_the_review_and_points_at_resume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A retry that fails again must not lose "review": true or send it to `push`."""
+    saved: list = []
+    monkeypatch.setattr(release, "save_state", lambda s: saved.append(dict(s)))
+    monkeypatch.setattr(release, "load_plan", lambda: {"groups": []})
+    monkeypatch.setattr(release, "uncommitted_covered_paths", lambda _p: ["a.sh"])
+
+    with pytest.raises(release.ReleaseError, match="resume --decision"):
+        release.resume_push({"version": "1.2.3", "skip_review": True}, {"review": True})
+    assert saved[-1]["skip_review"] is False
+
+
+def test_a_decision_is_read_inline(tmp_path: Path) -> None:
+    """Inline JSON keeps the resume one bare call an allow rule matches."""
+    assert release.read_decision(' {"approve": true}') == {"approve": True}
+    path = tmp_path / "d.json"
+    path.write_text('{"plan_written": true}')
+    assert release.read_decision(str(path)) == {"plan_written": True}
+
+
+def test_main_does_not_resolve_inline_json_as_a_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The caller-relative path fix-up must leave inline JSON untouched."""
+    seen: dict = {}
+    monkeypatch.setattr(release, "git", lambda *_a, **_k: str(Path.cwd()))
+    monkeypatch.setattr(release, "cmd_resume", lambda a: seen.update(d=a.decision) or 0)
+
+    assert release.main(["resume", "--decision", '{"plan_written": true}']) == 0
+    assert seen["d"] == '{"plan_written": true}'
+
+
+def test_a_failed_ci_read_keeps_the_workflow_report(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A gh error reading the checks must not hide the integration results."""
+    import json
+
+    def boom(_a: list) -> dict:
+        raise release.ReleaseError("pr_review.py checks failed")
+
+    _install_skills(release.PR_REVIEW_SCRIPT)
+    monkeypatch.setattr(release, "integration_workflows", lambda: ["a.yml"])
+    monkeypatch.setattr(release, "head_sha", lambda: "abc")
+    monkeypatch.setattr(
+        release, "integration_runs", lambda *_a: {"a.yml": _run("completed", "success")}
+    )
+    monkeypatch.setattr(release, "_pr_review", boom)
+    args = release.build_parser().parse_args(
+        ["integration", "--since", "2026-01-01T00:00:00Z", "--timeout", "0"]
+    )
+
+    assert release.cmd_integration(args) == release.EXIT_PENDING
+    report = json.loads(capsys.readouterr().out)
+    assert report["workflows"]["a.yml"]["conclusion"] == "success"
+    assert "checks failed" in report["ci"]["error"]
+
+
+def test_the_phase1_answers_survive_a_later_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A changelog gate's reply carries no plan_written or review; both were saved."""
+    pushed: list = []
+    _stub_phase1(monkeypatch, pushed)
+    saved: list = []
+    monkeypatch.setattr(release, "save_state", lambda st: saved.append(dict(st)))
+    monkeypatch.setattr(
+        release,
+        "recut",
+        lambda *_a, **_k: (_ for _ in ()).throw(release.ReleaseError("lint")),
+    )
+    state = {"version": "1.2.3", "last_tag": "v1.2.2", "skip_review": True}
+
+    with pytest.raises(release.ReleaseError, match="lint"):
+        release.resume_phase1(state, {"plan_written": True, "review": True})
+    assert saved[0]["plan_written"] is True and saved[0]["skip_review"] is False
+
+    monkeypatch.setattr(release, "recut", lambda *_a, **_k: ["fix: a"])
+    assert release.resume_phase1(state, {"version_confirmed": True}) == 0
+    assert pushed[0][0]["skip_review"] is False
+
+
+@pytest.mark.parametrize(
+    ("recorded", "now", "refused"),
+    [
+        ("release/1.2.3", "release/1.2.3", False),
+        ("release/1.2.3", "release/1.2.4", True),  # renamed from another worktree
+        (None, "anything", False),  # state written before the branch was recorded
+    ],
+)
+def test_guard_branch_refuses_a_renamed_branch(
+    monkeypatch: pytest.MonkeyPatch, recorded: str | None, now: str, refused: bool
+) -> None:
+    """A rename moves no HEAD, so only the recorded name catches it."""
+    monkeypatch.setattr(release, "current_branch", lambda: now)
+    state = {} if recorded is None else {"branch": recorded}
+
+    if refused:
+        with pytest.raises(release.ReleaseError, match="git branch -m"):
+            release.guard_branch(state)
+    else:
+        release.guard_branch(state)
+
+
+def test_reports_carry_subject_lines_only() -> None:
+    """A commit's body belongs in git, not in the recut report."""
+    messages = ["fix: a\n\nwhy it changed", "docs: b", ""]
+    assert release.subject_lines(messages) == ["fix: a", "docs: b", ""]
+
+
+def test_the_copilot_native_marketplace_manifest_resolves(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory marketplace may list its plugins in .github/plugin/ only."""
+    copilot, market = tmp_path / "copilot", tmp_path / "market"
+    monkeypatch.setenv("COPILOT_HOME", str(copilot))
+    _write_json(
+        copilot / "settings.json",
+        {
+            "enabledPlugins": {"toolsmith-review@m": True},
+            "extraKnownMarketplaces": {
+                "m": {"source": {"source": "directory", "path": str(market)}}
+            },
+        },
+    )
+    _write_json(
+        market / ".github/plugin/marketplace.json",
+        {"plugins": [{"name": "toolsmith-review", "source": "./plugins/tr"}]},
+    )
+    expected = _skill(market / "plugins/tr")
+
+    assert release.skill_dir("second-opinion", home) == expected
+
+
+@pytest.mark.parametrize(
+    ("log", "held"),
+    [
+        (None, 0),  # nothing logged yet
+        ("{not json", None),
+        ('{"decisions": null}', None),
+        ('{"decisions": [{"call": "escalate", "why": ""}]}', 1),
+    ],
+)
+def test_held_escalations_never_guesses_from_a_bad_log(
+    log: str | None, held: int | None
+) -> None:
+    """An unreadable log keeps the full procedure; it is never read as empty."""
+    if log is not None:
+        release.DECISION_LOG.parent.mkdir(parents=True, exist_ok=True)
+        release.DECISION_LOG.write_text(log)
+
+    assert release.held_escalations() == held
+    text = release._coda_next(1, ["copilot-review"], {})
+    assert ("no escalation is held" in text) is (held == 0)
+
+
+def test_the_claude_manifest_is_read_when_copilots_lacks_the_plugin(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Copilot manifest listing other plugins must not hide the fallback."""
+    copilot, market = tmp_path / "copilot", tmp_path / "market"
+    monkeypatch.setenv("COPILOT_HOME", str(copilot))
+    _write_json(
+        copilot / "settings.json",
+        {
+            "enabledPlugins": {"toolsmith-review@m": True},
+            "extraKnownMarketplaces": {
+                "m": {"source": {"source": "directory", "path": str(market)}}
+            },
+        },
+    )
+    _write_json(
+        market / ".github/plugin/marketplace.json",
+        {"plugins": [{"name": "other", "source": "./plugins/o"}]},
+    )
+    _write_json(
+        market / ".claude-plugin/marketplace.json",
+        {"plugins": [{"name": "toolsmith-review", "source": "./plugins/tr"}]},
+    )
+    expected = _skill(market / "plugins/tr")
+
+    assert release.skill_dir("second-opinion", home) == expected
