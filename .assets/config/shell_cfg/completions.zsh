@@ -20,6 +20,7 @@ function _nx() {
     'pin:manage nixpkgs revision pin'
     'profile:manage shell profile blocks'
     'setup:add or remove scopes and themes, then upgrade (runs nix/setup.sh)'
+    'prompt:switch the oh-my-posh or starship theme without running setup'
     'self:manage the source repository'
     'doctor:run health checks'
     'prune:remove old profile generations'
@@ -147,10 +148,10 @@ function _nx() {
   setup)
     case "${words[CURRENT-1]}" in
     --omp-theme)
-      _values 'theme' base nerd powerline
+      _values 'theme' base nerd nerdplain powerline
       ;;
     --starship-theme)
-      _values 'theme' base nerd
+      _values 'theme' base nerd omp_base omp_nerd
       ;;
     --remove)
       local _env="$HOME/.config/nix-env"
@@ -202,6 +203,27 @@ function _nx() {
       _describe 'setup flag' setup_flags
       ;;
     esac
+    ;;
+  prompt)
+    if (( CURRENT == 3 )); then
+      local -a prompt_cmds
+      prompt_cmds=(
+        'omp:set the oh-my-posh theme'
+        'starship:set the starship theme'
+        'list:list bundled and gallery themes'
+        'help:show prompt help'
+      )
+      _describe 'prompt command' prompt_cmds
+    elif (( CURRENT >= 4 )); then
+      case "${words[3]}" in
+      omp)
+        _values 'theme' base nerd nerdplain powerline
+        ;;
+      starship)
+        _values 'theme' base nerd omp_base omp_nerd
+        ;;
+      esac
+    fi
     ;;
   self)
     if (( CURRENT == 3 )); then

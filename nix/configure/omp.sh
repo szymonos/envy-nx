@@ -7,6 +7,10 @@ nix/configure/omp.sh
 # set a specific theme
 nix/configure/omp.sh base
 nix/configure/omp.sh nerd
+# set a theme from the oh-my-posh gallery
+nix/configure/omp.sh atomic
+# list bundled and gallery themes
+nix/configure/omp.sh --list
 '
 # Shell rc files point to this path once; theme changes just replace the file.
 set -eo pipefail
@@ -18,6 +22,30 @@ ok() { printf "\e[32m%s\e[0m\n" "$*"; }
 warn() { printf "\e[33m%s\e[0m\n" "$*" >&2; }
 
 if ! command -v oh-my-posh &>/dev/null; then
+  exit 0
+fi
+
+SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+# The oh-my-posh gallery ships inside the nix store package.
+omp_gallery_dir() {
+  # resolve the symlink chain without GNU `readlink -f` (BSD readlink lacks -f;
+  # on macOS the GNU coreutils that provided it are no longer installed)
+  local omp_real _link
+  omp_real="$(command -v oh-my-posh)"
+  while [ -L "$omp_real" ]; do
+    _link="$(readlink "$omp_real")"
+    case "$_link" in
+    /*) omp_real="$_link" ;;
+    *) omp_real="$(dirname "$omp_real")/$_link" ;;
+    esac
+  done
+  printf '%s/share/oh-my-posh/themes' "$(dirname "$(dirname "$omp_real")")"
+}
+
+if [[ "$omp_theme" == "--list" ]]; then
+  printf 'bundled: %s\n' "$(ls "$SCRIPT_ROOT/.assets/config/omp_cfg" | sed -n 's/\.omp\.json$//p' | tr '\n' ' ')"
+  printf 'gallery: %s\n' "$(ls "$(omp_gallery_dir)" 2>/dev/null | sed -n 's/\.omp\.json$//p' | tr '\n' ' ')"
   exit 0
 fi
 
@@ -38,8 +66,6 @@ if [[ "$(uname -s)" == "Darwin" ]] && [[ -x /bin/bash ]]; then
   fi
 fi
 
-SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-
 # -- Fixed theme path --------------------------------------------------------
 OMP_CFG_DIR="$HOME/.config/nix-env/omp"
 OMP_THEME="$OMP_CFG_DIR/theme.omp.json"
@@ -49,27 +75,12 @@ mkdir -p "$OMP_CFG_DIR"
 if [[ -n "$omp_theme" ]]; then
   info "setting oh-my-posh theme to '$omp_theme'..."
   # 1. check repo's custom themes first
-  # 2. fall back to nix store built-in themes
+  # 2. fall back to the gallery in the nix store
   theme_src=""
   if [[ -f "$SCRIPT_ROOT/.assets/config/omp_cfg/${omp_theme}.omp.json" ]]; then
     theme_src="$SCRIPT_ROOT/.assets/config/omp_cfg/${omp_theme}.omp.json"
-  else
-    omp_bin="$(command -v oh-my-posh)"
-    # resolve the symlink chain without GNU `readlink -f` (BSD readlink lacks -f;
-    # on macOS the GNU coreutils that provided it are no longer installed)
-    omp_real="$omp_bin"
-    while [ -L "$omp_real" ]; do
-      _link="$(readlink "$omp_real")"
-      case "$_link" in
-      /*) omp_real="$_link" ;;
-      *) omp_real="$(dirname "$omp_real")/$_link" ;;
-      esac
-    done
-    omp_store_path="$(dirname "$(dirname "$omp_real")")"
-    nix_theme_dir="$omp_store_path/share/oh-my-posh/themes"
-    if [[ -f "$nix_theme_dir/${omp_theme}.omp.json" ]]; then
-      theme_src="$nix_theme_dir/${omp_theme}.omp.json"
-    fi
+  elif [[ -f "$(omp_gallery_dir)/${omp_theme}.omp.json" ]]; then
+    theme_src="$(omp_gallery_dir)/${omp_theme}.omp.json"
   fi
   if [[ -z "$theme_src" ]]; then
     warn "theme '$omp_theme' not found in repo or nix store"

@@ -472,7 +472,7 @@ Options:
   --latest                  Use nixpkgs-unstable HEAD instead of the validated revision
   --allow-unfree            Allow unfree (proprietary-licensed) nix packages
   --omp-theme <name>        Install oh-my-posh with theme (base, nerd, powerline, ...)
-  --starship-theme <name>   Install starship with theme (base, nerd)
+  --starship-theme <name>   Install starship with theme (base, nerd, or a starship preset)
   --overlay <address>       Subscribe to an overlay by name (repeatable): '<repo>#<overlay>',
                             e.g. 'github:<owner>/<repo>#k8s', 'github:<owner>/<repo>/v2#k8s',
                             '/opt/overlays#k8s' (a local folder, copied as it is)

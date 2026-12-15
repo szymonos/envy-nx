@@ -9,6 +9,10 @@ nix/configure/starship.sh base
 nix/configure/starship.sh nerd
 nix/configure/starship.sh omp_base
 nix/configure/starship.sh omp_nerd
+# set a starship gallery preset
+nix/configure/starship.sh tokyo-night
+# list bundled themes and gallery presets
+nix/configure/starship.sh --list
 '
 # Shell rc files point to this path once; config changes just replace the file.
 set -eo pipefail
@@ -28,6 +32,13 @@ SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # -- Fixed config path ---------------------------------------------------------
 STARSHIP_CFG="$HOME/.config/starship.toml"
 
+# -- List themes ---------------------------------------------------------------
+if [[ "$starship_theme" == "--list" ]]; then
+  printf 'bundled: %s\n' "$(ls "$SCRIPT_ROOT/.assets/config/starship_cfg" | sed -n 's/\.toml$//p' | tr '\n' ' ')"
+  printf 'gallery: %s\n' "$(starship preset --list | tr '\n' ' ')"
+  exit 0
+fi
+
 # -- Install/update config file ------------------------------------------------
 if [[ -n "$starship_theme" ]]; then
   info "setting starship theme to '$starship_theme'..."
@@ -35,8 +46,13 @@ if [[ -n "$starship_theme" ]]; then
   if [[ -f "$theme_src" ]]; then
     cp -f "$theme_src" "$STARSHIP_CFG"
     ok "installed starship theme '$starship_theme' to $STARSHIP_CFG"
+  # starship rejects an unknown preset name before it opens the output file
+  # and prints the valid names itself; without --force it refuses to replace
+  # an existing config.
+  elif starship preset "$starship_theme" --force -o "$STARSHIP_CFG"; then
+    ok "installed starship preset '$starship_theme' to $STARSHIP_CFG"
   else
-    warn "starship theme '$starship_theme' not found"
+    warn "starship theme '$starship_theme' not found in repo or starship presets"
     exit 1
   fi
 elif [[ ! -f "$STARSHIP_CFG" ]]; then

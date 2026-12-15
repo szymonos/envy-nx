@@ -576,12 +576,13 @@ Register-ArgumentCompleter -CommandName nx -Native -ScriptBlock {
     if ($wordToComplete) { $pos-- }
 
     $completions = switch ($pos) {
-        1 { 'search', 'install', 'add', 'remove', 'uninstall', 'upgrade', 'update', 'rollback', 'list', 'ls', 'scope', 'overlay', 'pin', 'profile', 'setup', 'self', 'doctor', 'prune', 'gc', 'clean', 'version', 'help' }
+        1 { 'search', 'install', 'add', 'remove', 'uninstall', 'upgrade', 'update', 'rollback', 'list', 'ls', 'scope', 'overlay', 'pin', 'profile', 'setup', 'prompt', 'self', 'doctor', 'prune', 'gc', 'clean', 'version', 'help' }
         2 {
             if ($tokens[1].Value -eq 'scope') { 'list', 'show', 'tree', 'add', 'edit', 'remove', 'rm' }
             elseif ($tokens[1].Value -eq 'overlay') { 'add', 'remove', 'rm', 'update', 'browse' }
             elseif ($tokens[1].Value -eq 'pin') { 'set', 'remove', 'rm', 'show', 'help' }
             elseif ($tokens[1].Value -eq 'profile') { 'doctor', 'regenerate', 'uninstall', 'help' }
+            elseif ($tokens[1].Value -eq 'prompt') { 'omp', 'starship', 'list', 'help' }
             elseif ($tokens[1].Value -eq 'self') { 'update', 'path', 'help' }
             elseif ($tokens[1].Value -in 'upgrade', 'update') {
                 '--latest'
@@ -611,10 +612,10 @@ Register-ArgumentCompleter -CommandName nx -Native -ScriptBlock {
                 $prev = $tokens[$pos - 1].Value
                 switch ($prev) {
                     '--omp-theme' {
-                        'base', 'nerd', 'powerline'
+                        'base', 'nerd', 'nerdplain', 'powerline'
                     }
                     '--starship-theme' {
-                        'base', 'nerd'
+                        'base', 'nerd', 'omp_base', 'omp_nerd'
                     }
                     '--remove' {
                         $envDir = "$HOME/.config/nix-env"
@@ -707,6 +708,12 @@ Register-ArgumentCompleter -CommandName nx -Native -ScriptBlock {
                                     }
                                 }
                                 $scopeNames
+            }
+            elseif ($tokens[1].Value -eq 'prompt' -and $tokens[2].Value -in 'omp') {
+                'base', 'nerd', 'nerdplain', 'powerline'
+            }
+            elseif ($tokens[1].Value -eq 'prompt' -and $tokens[2].Value -in 'starship') {
+                'base', 'nerd', 'omp_base', 'omp_nerd'
             }
             elseif ($tokens[1].Value -in 'remove', 'uninstall') {
                 $pkgFile = "$HOME/.config/nix-env/packages.nix"
