@@ -133,3 +133,9 @@ cross-version upgrade walk.
   `merge-base` or `rev-parse` on local refs cannot hang. (#134)
 - **"a REVIEW.md rule" in `release-auto`** names the rule, not a write target. Only an instruction to edit the rules
   must name `.github/copilot-instructions.md`. (#121)
+- **Prompt theme files are written in place** - `theme.omp.json` and `starship.toml` are read by the prompt binary, not
+  sourced by a shell, so the `install_atomic` rule does not apply. (#140)
+- **`nx prompt list` lists only installed engines** - it lists what `nx prompt` can apply; an absent engine prints the
+  `nx setup --<engine>-theme` command that installs it. (#140)
+- **`nx prompt` assumes the engine came from its scope** - the scope renders the prompt init block; an engine added with
+  `nx install` gets it at the next `nx upgrade` or `nx profile regenerate`, as before `nx prompt`. (#140)
