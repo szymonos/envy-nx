@@ -104,43 +104,59 @@ function _nx_lifecycle_version() {
   fi
 }
 
-function _nx_lifecycle_setup() {
-  # primary: install.json:repo_path if it points to a valid envy-nx checkout.
-  # fallback: canonical szymonos location (cloned on demand, no prompt).
-  local _setup_target _setup_recorded
-  _setup_recorded="$(_nx_read_install_field repo_path)"
-
-  if [ -n "$_setup_recorded" ] && [ -f "$_setup_recorded/nix/setup.sh" ]; then
-    _setup_target="$_setup_recorded"
-  else
-    _setup_target="$HOME/source/repos/szymonos/envy-nx"
-    if [ -n "$_setup_recorded" ] && [ "$_setup_recorded" != "$_setup_target" ]; then
-      printf "\e[33mRecorded repo_path %s is missing - falling back to %s\e[0m\n" \
-        "$_setup_recorded" "$_setup_target"
-    fi
-    if [ -e "$_setup_target" ] && [ ! -f "$_setup_target/nix/setup.sh" ]; then
-      printf "\e[31mPath exists but is not an envy-nx repo: %s\e[0m\n" "$_setup_target" >&2
-      return 1
-    fi
-    if [ ! -d "$_setup_target" ]; then
-      case " $* " in
-      *" --help "* | *" -h "*)
-        printf "nx setup runs nix/setup.sh from the envy-nx repo, and none is on disk.\n"
-        printf "Run \e[1mnx setup\e[0m to clone it to %s, then nx setup --help.\n" "$_setup_target"
-        return 0
-        ;;
-      esac
-      local _setup_repo_url
-      _setup_repo_url="$(_nx_read_install_field repo_url)"
-      [ -z "$_setup_repo_url" ] && _setup_repo_url="$_NX_DEFAULT_REPO_URL"
-      printf "\e[96mCloning %s -> %s\e[0m\n" "$_setup_repo_url" "$_setup_target"
-      mkdir -p "$(dirname "$_setup_target")"
-      git clone "$_setup_repo_url" "$_setup_target" || {
-        printf "\e[31mClone failed.\e[0m\n" >&2
-        return 1
-      }
-    fi
+# Prints the envy-nx checkout that nx runs repo scripts from:
+# install.json:repo_path when it holds nix/setup.sh, else the canonical clone
+# path. Returns 2 when that path is not on disk yet, leaving the clone to the
+# caller, and 1 when it exists but is not an envy-nx checkout.
+function _nx_lifecycle_repo_path() {
+  local _rp_recorded _rp_target
+  _rp_recorded="$(_nx_read_install_field repo_path)"
+  if [ -n "$_rp_recorded" ] && [ -f "$_rp_recorded/nix/setup.sh" ]; then
+    printf '%s\n' "$_rp_recorded"
+    return 0
   fi
+  _rp_target="$HOME/source/repos/szymonos/envy-nx"
+  if [ -n "$_rp_recorded" ] && [ "$_rp_recorded" != "$_rp_target" ]; then
+    printf "\e[33mRecorded repo_path %s is missing - falling back to %s\e[0m\n" \
+      "$_rp_recorded" "$_rp_target" >&2
+  fi
+  printf '%s\n' "$_rp_target"
+  [ -f "$_rp_target/nix/setup.sh" ] && return 0
+  if [ -e "$_rp_target" ]; then
+    printf "\e[31mPath exists but is not an envy-nx repo: %s\e[0m\n" "$_rp_target" >&2
+    return 1
+  fi
+  return 2
+}
+
+function _nx_lifecycle_repo_clone() {
+  local _rc_url
+  _rc_url="$(_nx_read_install_field repo_url)"
+  [ -z "$_rc_url" ] && _rc_url="$_NX_DEFAULT_REPO_URL"
+  printf "\e[96mCloning %s -> %s\e[0m\n" "$_rc_url" "$1"
+  mkdir -p "$(dirname "$1")"
+  git clone "$_rc_url" "$1" || {
+    printf "\e[31mClone failed.\e[0m\n" >&2
+    return 1
+  }
+}
+
+function _nx_lifecycle_setup() {
+  local _setup_target _setup_found=0
+  _setup_target="$(_nx_lifecycle_repo_path)" || _setup_found=$?
+  case "$_setup_found" in
+  1) return 1 ;;
+  2)
+    case " $* " in
+    *" --help "* | *" -h "*)
+      printf "nx setup runs nix/setup.sh from the envy-nx repo, and none is on disk.\n"
+      printf "Run \e[1mnx setup\e[0m to clone it to %s, then nx setup --help.\n" "$_setup_target"
+      return 0
+      ;;
+    esac
+    _nx_lifecycle_repo_clone "$_setup_target" || return 1
+    ;;
+  esac
 
   # No "Running setup from ..." print here - phase_bootstrap_print_banner in
   # nix/setup.sh emits the same line with the version field appended, so a
@@ -152,6 +168,123 @@ function _nx_lifecycle_setup() {
   # force the nx() wrapper to re-source the nx.sh setup just synced
   unset -f nx_main
   return "$_setup_rc"
+}
+
+# Theme switching runs nix/configure/{omp,starship}.sh straight from the repo.
+# Both write a file whose path the shell profiles already load, so nothing
+# else is re-rendered and no nix command runs. An engine counts as installed
+# only in ~/.nix-profile/bin, because the profiles start nothing else.
+function _nx_prompt_repo() {
+  local _prr_path _prr_found=0
+  _prr_path="$(_nx_lifecycle_repo_path)" || _prr_found=$?
+  [ "$_prr_found" -eq 1 ] && return 1
+  if [ "$_prr_found" -eq 2 ]; then
+    _nx_lifecycle_repo_clone "$_prr_path" >&2 || return 1
+  fi
+  printf '%s\n' "$_prr_path"
+}
+
+function _nx_prompt_status() {
+  if [ ! -x "$HOME/.nix-profile/bin/$1" ]; then
+    printf "  %-11s \e[90mnot installed\e[0m\n" "$1"
+  elif [ -f "$2" ]; then
+    printf "  %-11s %s\n" "$1" "$2"
+  else
+    printf "  %-11s \e[33mno theme file at %s\e[0m\n" "$1" "$2"
+  fi
+}
+
+function _nx_prompt_set() {
+  local _pset_engine="$1" _pset_theme="${2:-}" _pset_bin _pset_flag _pset_other _pset_other_scope _pset_repo
+  if [ "$_pset_engine" = "omp" ]; then
+    _pset_bin="oh-my-posh" _pset_flag="--omp-theme" _pset_other="starship" _pset_other_scope="starship"
+  else
+    _pset_bin="starship" _pset_flag="--starship-theme" _pset_other="oh-my-posh" _pset_other_scope="oh_my_posh"
+  fi
+  case "$_pset_theme" in
+  "" | -*)
+    printf "\e[31mUsage: nx prompt %s <theme>\e[0m (see nx prompt list %s)\n" "$_pset_engine" "$_pset_engine" >&2
+    return 1
+    ;;
+  esac
+  if [ ! -x "$HOME/.nix-profile/bin/$_pset_bin" ]; then
+    printf "\e[31m%s is not installed.\e[0m Install it with: nx setup %s %s\n" \
+      "$_pset_bin" "$_pset_flag" "$_pset_theme" >&2
+    return 1
+  fi
+  _pset_repo="$(_nx_prompt_repo)" || return 1
+  # the configure scripts find the engine on PATH; make it the profile's copy
+  PATH="$HOME/.nix-profile/bin:$PATH" bash "$_pset_repo/nix/configure/$_pset_engine.sh" "$_pset_theme" || return 1
+  # nx setup keeps only one engine; the other can still come from nx install.
+  if [ -x "$HOME/.nix-profile/bin/$_pset_other" ]; then
+    printf "\e[33m%s is installed too, and both prompts start in your shells, so you may still see %s.\e[0m\n" \
+      "$_pset_other" "$_pset_other"
+    printf "\e[33mRemove it with: nx setup --remove %s, or nx remove %s if you added it with nx install\e[0m\n" \
+      "$_pset_other_scope" "$_pset_other"
+  fi
+  printf "Open a new shell to see the new prompt.\n"
+}
+
+function _nx_prompt_list() {
+  local _pl_repo="" _pl_engine
+  case "${1:-}" in
+  "" | omp | starship) ;;
+  *)
+    printf "\e[31mUnknown prompt engine: %s\e[0m (omp or starship)\n" "$1" >&2
+    return 1
+    ;;
+  esac
+  for _pl_engine in omp starship; do
+    [ -n "${1:-}" ] && [ "$1" != "$_pl_engine" ] && continue
+    if [ "$_pl_engine" = "omp" ]; then
+      printf "\e[96moh-my-posh\e[0m\n"
+      [ -x "$HOME/.nix-profile/bin/oh-my-posh" ] || {
+        printf "  not installed (nx setup --omp-theme <theme>)\n"
+        continue
+      }
+    else
+      printf "\e[96mstarship\e[0m\n"
+      [ -x "$HOME/.nix-profile/bin/starship" ] || {
+        printf "  not installed (nx setup --starship-theme <theme>)\n"
+        continue
+      }
+    fi
+    # resolved only here: an absent engine needs no checkout, and a missing one means a clone
+    [ -n "$_pl_repo" ] || _pl_repo="$(_nx_prompt_repo)" || return 1
+    PATH="$HOME/.nix-profile/bin:$PATH" bash "$_pl_repo/nix/configure/$_pl_engine.sh" --list
+  done
+}
+
+function _nx_prompt_dispatch() {
+  case "${1:-}" in
+  "")
+    printf "Prompt theme files:\n"
+    _nx_prompt_status oh-my-posh "$HOME/.config/nix-env/omp/theme.omp.json"
+    _nx_prompt_status starship "$HOME/.config/starship.toml"
+    ;;
+  omp | starship) _nx_prompt_set "$@" ;;
+  list)
+    shift
+    _nx_prompt_list "$@"
+    ;;
+  help | *)
+    cat <<'PROMPT_HELP'
+Usage: nx prompt [command]
+
+Switch the prompt theme without running the full setup.
+
+Commands:
+  (none)            Show which prompt engines are installed and their theme files
+  omp <theme>       Set the oh-my-posh theme: a bundled one or any gallery theme
+  starship <theme>  Set the starship theme: a bundled one or any starship preset
+  list [engine]     List bundled and gallery themes (engine: omp or starship)
+  help              Show this help
+
+Open a new shell after switching to see the new prompt. To install a prompt
+engine, use nx setup --omp-theme <theme> or nx setup --starship-theme <theme>.
+PROMPT_HELP
+    ;;
+  esac
 }
 
 function _nx_self_dispatch() {
@@ -292,6 +425,7 @@ Commands:
   pin                      manage nixpkgs revision pin (nx pin help)
   profile                  manage shell profile blocks (nx profile help)
   setup     [flags...]     add or remove scopes and themes, then upgrade (runs nix/setup.sh)
+  prompt                   switch the oh-my-posh or starship theme without running setup (nx prompt help)
   self                     manage the source repository (nx self help)
   doctor                   run health checks
   prune                    remove old profile generations
@@ -632,6 +766,63 @@ Commands:
   regenerate  regenerate profile blocks
   uninstall   remove profile blocks
   help        show profile help
+NX_VERB_HELP_EOF
+      ;;
+    esac
+    ;;
+  prompt)
+    case "${2:-}" in
+    omp)
+      cat <<'NX_VERB_HELP_EOF'
+Usage: nx prompt omp <theme>
+
+set the oh-my-posh theme
+
+Options:
+  -h, --help  show this help
+NX_VERB_HELP_EOF
+      ;;
+    starship)
+      cat <<'NX_VERB_HELP_EOF'
+Usage: nx prompt starship <theme>
+
+set the starship theme
+
+Options:
+  -h, --help  show this help
+NX_VERB_HELP_EOF
+      ;;
+    list)
+      cat <<'NX_VERB_HELP_EOF'
+Usage: nx prompt list [engine]
+
+list bundled and gallery themes
+
+Options:
+  -h, --help  show this help
+NX_VERB_HELP_EOF
+      ;;
+    help)
+      cat <<'NX_VERB_HELP_EOF'
+Usage: nx prompt help
+
+show prompt help
+
+Options:
+  -h, --help  show this help
+NX_VERB_HELP_EOF
+      ;;
+    *)
+      cat <<'NX_VERB_HELP_EOF'
+Usage: nx prompt <command>
+
+switch the oh-my-posh or starship theme without running setup
+
+Commands:
+  omp <theme>       set the oh-my-posh theme
+  starship <theme>  set the starship theme
+  list [engine]     list bundled and gallery themes
+  help              show prompt help
 NX_VERB_HELP_EOF
       ;;
     esac

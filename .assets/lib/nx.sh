@@ -405,6 +405,7 @@ function nx_main() {
   pin) _nx_pin_dispatch "$@" ;;
   profile) _nx_profile_dispatch "$@" ;;
   setup) _nx_lifecycle_setup "$@" ;;
+  prompt) _nx_prompt_dispatch "$@" ;;
   self) _nx_self_dispatch "$@" ;;
   doctor) _nx_lifecycle_doctor "$@" ;;
   prune) _nx_pkg_prune ;;

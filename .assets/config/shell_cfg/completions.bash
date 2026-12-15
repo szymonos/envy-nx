@@ -8,7 +8,7 @@ function _nx_completions() {
   prev="${COMP_WORDS[COMP_CWORD - 1]}"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
-    while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "search install add remove uninstall upgrade update rollback list ls scope overlay pin profile setup self doctor prune gc clean version help" -- "$cur")
+    while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "search install add remove uninstall upgrade update rollback list ls scope overlay pin profile setup prompt self doctor prune gc clean version help" -- "$cur")
   elif [ "$COMP_CWORD" -eq 2 ] && [ "$prev" = "scope" ]; then
     while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "list show tree add edit remove rm" -- "$cur")
   elif [ "$COMP_CWORD" -eq 2 ] && [ "$prev" = "overlay" ]; then
@@ -17,6 +17,8 @@ function _nx_completions() {
     while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "set remove rm show help" -- "$cur")
   elif [ "$COMP_CWORD" -eq 2 ] && [ "$prev" = "profile" ]; then
     while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "doctor regenerate uninstall help" -- "$cur")
+  elif [ "$COMP_CWORD" -eq 2 ] && [ "$prev" = "prompt" ]; then
+    while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "omp starship list help" -- "$cur")
   elif [ "$COMP_CWORD" -eq 2 ] && [ "$prev" = "self" ]; then
     while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "update path help" -- "$cur")
   elif [ "$COMP_CWORD" -ge 2 ] && [ "${COMP_WORDS[1]}" = "upgrade" ]; then
@@ -26,10 +28,10 @@ function _nx_completions() {
   elif [ "$COMP_CWORD" -ge 2 ] && [ "${COMP_WORDS[1]}" = "setup" ]; then
     case "$prev" in
     --omp-theme)
-      while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "base nerd powerline" -- "$cur")
+      while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "base nerd nerdplain powerline" -- "$cur")
       ;;
     --starship-theme)
-      while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "base nerd" -- "$cur")
+      while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "base nerd omp_base omp_nerd" -- "$cur")
       ;;
     --remove)
       local _scopes _env="$HOME/.config/nix-env" _nl=$'\n'
@@ -68,6 +70,10 @@ function _nx_completions() {
       echo "$_scopes" | grep -qx "$_n" 2>/dev/null || _scopes="${_scopes:+$_scopes$_nl}$_n"
     done
     [ -n "$_scopes" ] && while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "$_scopes" -- "$cur")
+  elif [ "$COMP_CWORD" -ge 3 ] && [ "${COMP_WORDS[1]}" = "prompt" ] && { [ "${COMP_WORDS[2]}" = "omp" ]; }; then
+    while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "base nerd nerdplain powerline" -- "$cur")
+  elif [ "$COMP_CWORD" -ge 3 ] && [ "${COMP_WORDS[1]}" = "prompt" ] && { [ "${COMP_WORDS[2]}" = "starship" ]; }; then
+    while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -W "base nerd omp_base omp_nerd" -- "$cur")
   elif [ "$COMP_CWORD" -ge 2 ] && { [ "${COMP_WORDS[1]}" = "remove" ] || [ "${COMP_WORDS[1]}" = "uninstall" ]; }; then
     local _pkgs
     _pkgs="$(sed -n 's/^[[:space:]]*"\([^"]*\)".*/\1/p' "$HOME/.config/nix-env/packages.nix" 2>/dev/null)"

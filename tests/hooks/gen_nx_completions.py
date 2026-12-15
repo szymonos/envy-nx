@@ -176,11 +176,11 @@ BASH_COMPLETER = {
     ),
     "theme_omp": (
         'while IFS= read -r line; do COMPREPLY+=("$line"); done'
-        ' < <(compgen -W "base nerd powerline" -- "$cur")'
+        ' < <(compgen -W "base nerd nerdplain powerline" -- "$cur")'
     ),
     "theme_starship": (
         'while IFS= read -r line; do COMPREPLY+=("$line"); done'
-        ' < <(compgen -W "base nerd" -- "$cur")'
+        ' < <(compgen -W "base nerd omp_base omp_nerd" -- "$cur")'
     ),
 }
 
@@ -363,8 +363,8 @@ ZSH_COMPLETER = {
         done
         _describe 'scope name' _scopes
     """),
-    "theme_omp": "_values 'theme' base nerd powerline",
-    "theme_starship": "_values 'theme' base nerd",
+    "theme_omp": "_values 'theme' base nerd nerdplain powerline",
+    "theme_starship": "_values 'theme' base nerd omp_base omp_nerd",
 }
 
 
@@ -556,8 +556,8 @@ PS_COMPLETER = {
         "                }\n"
         "                $scopeNames"
     ),
-    "theme_omp": "'base', 'nerd', 'powerline'",
-    "theme_starship": "'base', 'nerd'",
+    "theme_omp": "'base', 'nerd', 'nerdplain', 'powerline'",
+    "theme_starship": "'base', 'nerd', 'omp_base', 'omp_nerd'",
 }
 
 

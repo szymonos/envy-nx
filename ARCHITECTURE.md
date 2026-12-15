@@ -22,7 +22,7 @@ envy-nx/
 │   │   ├── nx_pkg.sh         install/remove/upgrade/list/prune/gc/rollback/search
 │   │   ├── nx_scope.sh       scope/overlay/pin
 │   │   ├── nx_profile.sh     managed-block rendering + profile verb
-│   │   ├── nx_lifecycle.sh   setup/self/doctor/version/help
+│   │   ├── nx_lifecycle.sh   setup/prompt/self/doctor/version/help
 │   │   ├── nx_doctor.sh      Health-check registry
 │   │   ├── nx_surface.json   Manifest: nx verbs/subverbs/flags/completers
 │   │   ├── scopes.{json,sh}  Scope catalog + resolver
@@ -125,8 +125,8 @@ Implications for any change you make:
 | `nix/configure/python_remove.sh` | scope: python --remove | Prompts, then deletes `$UV_CACHE_DIR`, `$UV_TOOL_DIR`, `$UV_PYTHON_INSTALL_DIR` (defaults: `~/.cache/uv`, `~/.local/share/uv/tools`, `~/.local/share/uv/python`) |
 | `nix/configure/az.sh`            | scope: az              | Calls `install_azurecli_uv.sh`                                                                                                                                   |
 | `nix/configure/terraform.sh`     | scope: terraform       | tfswitch -> ~/.local/bin/terraform                                                                                                                               |
-| `nix/configure/omp.sh`           | scope: oh_my_posh      | Reads `.assets/config/omp_cfg/`                                                                                                                                  |
-| `nix/configure/starship.sh`      | scope: starship        | Reads `.assets/config/starship_cfg/`                                                                                                                             |
+| `nix/configure/omp.sh`           | scope: oh_my_posh      | Reads `.assets/config/omp_cfg/`, then the nix-store gallery; `nx prompt omp`                                                                                     |
+| `nix/configure/starship.sh`      | scope: starship        | Reads `.assets/config/starship_cfg/`, then `starship preset`; `nx prompt starship`                                                                               |
 | `nix/configure/profiles.sh`      | always                 | Copies `shell_cfg/`; certs; delegates blocks to `nx`                                                                                                             |
 | `nix/configure/profiles.zsh`     | scope: zsh             | Copies zsh configs; installs zsh plugins                                                                                                                         |
 | `nix/configure/profiles.ps1`     | scope: pwsh            | Copies pwsh_cfg/; delegates regions to `_aliases_nix.ps1`                                                                                                        |
@@ -246,7 +246,7 @@ Implemented in `resolve_scope_deps` (`.assets/lib/scopes.sh`). `--omp-theme <the
 | `nx_pkg.sh`       | `search`, `install`, `remove`, `upgrade`, `list`, `prune`, `gc`, `rollback`                                     |
 | `nx_scope.sh`     | `scope`, `overlay`, `pin`                                                                                       |
 | `nx_profile.sh`   | `profile` verb + `_nx_render_env_block` / `_nx_render_nix_block` (also called from `nix/configure/profiles.sh`) |
-| `nx_lifecycle.sh` | `setup`, `self`, `doctor`, `version`, `help`                                                                    |
+| `nx_lifecycle.sh` | `setup`, `prompt`, `self`, `doctor`, `version`, `help`                                                          |
 
 `nx.sh` is sourced into the user's interactive shell lazily via the `nx()` wrapper in `.assets/config/shell_cfg/aliases_nix.sh`. **All five files** (`nx.sh` + the four family files) are subject to zsh-compat constraints (§7).
 
@@ -930,7 +930,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com) format and [
 | `.assets/lib/nx_pkg.sh`                                                                      | nx verbs: search/install/remove/upgrade/list/prune/gc/rollback                                              |
 | `.assets/lib/nx_scope.sh`                                                                    | nx verbs: scope/overlay/pin                                                                                 |
 | `.assets/lib/nx_profile.sh`                                                                  | nx profile verb + managed-block rendering                                                                   |
-| `.assets/lib/nx_lifecycle.sh`                                                                | nx verbs: setup/self/doctor/version/help                                                                    |
+| `.assets/lib/nx_lifecycle.sh`                                                                | nx verbs: setup/prompt/self/doctor/version/help                                                             |
 | `.assets/lib/nx_doctor.sh`                                                                   | Health-check registry (`nx doctor`)                                                                         |
 | `.assets/config/shell_cfg/aliases_{nix,git,kubectl}.sh`                                      | Shell aliases (sourced into managed blocks)                                                                 |
 | `.assets/config/shell_cfg/functions.sh`                                                      | Shared shell functions (fixcertpy, sysinfo); sources certs.sh for cert_intercept                            |

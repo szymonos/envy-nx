@@ -34,6 +34,7 @@ If you stopped reading here and only used those six commands, you would already 
 | `nx pin`          | (unique)               | Lock nixpkgs to a specific commit for reproducibility   |
 | `nx profile`      | (unique)               | Manage shell-rc managed blocks (bash/zsh)               |
 | `nx setup`        | (unique)               | Re-run full provisioning (`nix/setup.sh` from anywhere) |
+| `nx prompt`       | (unique)               | Switch the oh-my-posh or starship theme in a second     |
 | `nx self`         | (unique)               | Update nx itself (no packages touched)                  |
 | `nx doctor`       | `brew doctor`          | Health checks against the live environment              |
 | `nx version`      | `apt-config`           | Show install provenance, scopes, and live config        |
@@ -59,6 +60,7 @@ nx <TAB><TAB>          # all top-level commands
 nx scope <TAB>         # list  show  tree  add  edit  remove
 nx scope edit <TAB>    # dynamic: only the scopes actually present in config.nix
 nx setup --<TAB>       # every scope flag + --omp-theme, --starship-theme, --latest, --all, ...
+nx prompt omp <TAB>    # bundled theme names (any gallery name works too)
 nx self update --<TAB> # --force
 ```
 
@@ -164,7 +166,7 @@ Lists each subscription with its overlay, repository, ref and the commit it is o
 
 ## Lifecycle - the unique entry point
 
-This is where `nx` does things `apt` cannot. Three verbs manage the **tool itself**, not just packages.
+This is where `nx` does things `apt` cannot. These verbs manage the **tool itself** and your shell setup, not just packages.
 
 ### `nx setup [flags...]`
 
@@ -181,6 +183,20 @@ Re-runs `nix/setup.sh` from anywhere - no need to remember where you cloned the 
 3. If neither is reachable, `nx setup` fails with a clear error.
 
 When the recorded `repo_path` is stale (the directory was deleted or moved), `nx setup` falls back to the canonical location and prints a one-line notice so you know what happened. The new path is recorded in `install.json` automatically when `nix/setup.sh` exits - no manual cleanup.
+
+### `nx prompt`
+
+```bash
+nx prompt                               # show the installed prompt engine and its theme file
+nx prompt list                          # bundled and gallery themes for each engine
+nx prompt omp atomic                    # any theme from the oh-my-posh gallery
+nx prompt starship tokyo-night          # any starship preset
+nx prompt starship nerd                 # a theme bundled with envy-nx
+```
+
+Switches the prompt theme without running the full setup. It copies one theme file to the path your shell profiles already load, so it takes about a second and runs no nix command. Open a new shell to see the new prompt; shells that are already open keep the old one.
+
+A bundled theme (`.assets/config/omp_cfg/`, `.assets/config/starship_cfg/`) wins over a gallery theme of the same name. oh-my-posh gallery themes come from the nix store copy of oh-my-posh, and starship gallery themes come from `starship preset`, so neither needs a download. Like `nx setup`, it runs from the envy-nx repo and clones it when it is missing. The engine itself has to be installed first: `nx prompt` names the `nx setup --omp-theme` or `--starship-theme` command when it is not.
 
 ### `nx self update [--force]`
 

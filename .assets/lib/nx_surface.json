@@ -3,8 +3,8 @@
   "completers": {
     "installed_packages": "Names from ~/.config/nix-env/packages.nix",
     "all_scopes": "Scope names: enabled in config.nix + overlay local_*.nix",
-    "theme_omp": "Bundled oh-my-posh theme names (base, nerd, powerline) - free-form also accepted",
-    "theme_starship": "Bundled starship theme names (base, nerd) - free-form also accepted"
+    "theme_omp": "Bundled oh-my-posh theme names (base, nerd, nerdplain, powerline) - free-form also accepted",
+    "theme_starship": "Bundled starship theme names (base, nerd, omp_base, omp_nerd) - free-form also accepted"
   },
   "verbs": [
     {
@@ -151,6 +151,17 @@
         { "long": "--remove", "summary": "remove scopes", "takes_value": true, "value_completer": "all_scopes" },
         { "long": "--overlay", "summary": "subscribe to an overlay: <repo>#<overlay>", "takes_value": true },
         { "long": "--help", "short": "-h", "summary": "show help" }
+      ]
+    },
+    {
+      "name": "prompt",
+      "family": "lifecycle",
+      "summary": "switch the oh-my-posh or starship theme without running setup",
+      "subverbs": [
+        { "name": "omp", "summary": "set the oh-my-posh theme", "args": [{ "name": "theme", "required": true, "completer": "theme_omp" }] },
+        { "name": "starship", "summary": "set the starship theme", "args": [{ "name": "theme", "required": true, "completer": "theme_starship" }] },
+        { "name": "list", "summary": "list bundled and gallery themes", "args": [{ "name": "engine" }] },
+        { "name": "help", "summary": "show prompt help" }
       ]
     },
     {
