@@ -117,17 +117,25 @@ if command -v npm >/dev/null 2>&1; then
   # additive (Mozilla CAs + ca-custom.crt); cafile is replacement, so it has to
   # point at the *complete* bundle (ca-bundle.crt = system CAs + custom).
   # Guarded so a user who explicitly set their own cafile isn't overwritten.
+  # Pinned only when a TLS client trusting just the bundle gets through the
+  # proxy: on rootless Linux ca-bundle.crt links to a system store without the
+  # proxy root, and a pin there makes npm reject the proxy. Containment of
+  # ca-custom.crt is too strict a test - it also holds intermediates the proxy
+  # sends itself. No ca-custom.crt means no proxy, so nothing to pin.
   _ca_bundle="$HOME/.config/certs/ca-bundle.crt"
-  if [ -f "$_ca_bundle" ]; then
+  if [ -f "$_ca_bundle" ] && [ -f "$HOME/.config/certs/ca-custom.crt" ]; then
     _existing_cafile="$(npm config get cafile 2>/dev/null || echo null)"
-    if [ "$_existing_cafile" = "null" ] || [ -z "$_existing_cafile" ]; then
+    if [ "$_existing_cafile" != "null" ] && [ -n "$_existing_cafile" ]; then
+      : # user-set cafile - leave it
+    elif ! . "$SCRIPT_ROOT/.assets/lib/cert_probe.sh" ||
+      ! _cert_probe_pinned "${NIX_ENV_TLS_PROBE_URL:-https://www.google.com}" "$_ca_bundle"; then
+      info "npm cafile not pinned: ca-bundle.crt does not verify the proxy (NODE_EXTRA_CA_CERTS covers only shells that load your profile)"
+    else
       _io_step "pinning npm cafile to $_ca_bundle"
-      # Wrap with _io_run so a real failure (read-only ~/.npmrc, npm crash,
-      # etc.) is captured in setup.log and surfaced to the user. Same pattern
-      # as nix/lib/phases/nix_profile.sh:75. The `|| warn` keeps the script
-      # going on a non-fatal failure - npm cafile is the belt-and-suspenders
-      # complement to NODE_EXTRA_CA_CERTS, not a hard blocker for nodejs.
-      _io_run npm config set cafile "$_ca_bundle" ||
+      # Non-fatal: NODE_EXTRA_CA_CERTS already covers env-aware shells.
+      # npm's error goes to stdout because setup drops this script's stderr
+      # when it exits 0; _io_run is not available here (child process).
+      npm config set cafile "$_ca_bundle" 2>&1 ||
         warn "npm cafile pin failed - corp HTTPS may break in non-env-aware shells"
     fi
   fi

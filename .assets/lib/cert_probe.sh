@@ -2,6 +2,7 @@
 # Single source of truth for the openssl-based MITM detection probe used by:
 #   - .assets/lib/nx_doctor.sh    (_check_cert_bundle)
 #   - nix/lib/io.sh               (_io_curl_probe_pinned)
+#   - nix/configure/nodejs.sh     (npm cafile pin gate)
 #
 # Compatible with bash 3.2 and zsh.
 # No external dependencies beyond openssl (already a hard dep): no helpers.sh,
