@@ -190,6 +190,7 @@ tflint
 tfswitch
 tlsv
 toolbelt
+toolsmith
 triaging
 ulimits
 unblocker

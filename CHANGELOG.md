@@ -5,6 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.34.1] - 2026-12-15
+
+### Changed
+
+- `/release-auto` no longer stops at a push gate: the phase-1 `resume` re-cuts, lints and pushes in one step, since auto mode refuses an agent approving its own push.
+- `release.py resume --decision` takes the JSON inline, so every gate answer is one call an allow rule for the driver matches.
+- `/release-auto` runs second-opinion in the background under Claude Code, with 1200 seconds per review pass instead of 540.
+- `release.py integration` also reads every CI check on the PR, so a red docs build or hook run fails the release instead of it reading as merge-ready.
+- `release.py` refuses to continue on a release branch another worktree renamed under the run, and names the `git branch -m` that restores it.
+
+### Fixed
+
+- `/release-auto` and `/review` find the review skills installed as the `toolsmith-review` plugin in Claude Code or Copilot CLI, not only in `~/.claude/skills/`, and a skipped review names every place it looked.
+
 ## [1.34.0] - 2026-12-15
 
 Switching the prompt theme no longer means a full setup run: `nx prompt` swaps the oh-my-posh or starship theme in about a second, and starship gallery presets now work alongside the bundled themes.

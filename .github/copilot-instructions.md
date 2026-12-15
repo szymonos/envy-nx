@@ -139,3 +139,10 @@ cross-version upgrade walk.
   `nx setup --<engine>-theme` command that installs it. (#140)
 - **`nx prompt` assumes the engine came from its scope** - the scope renders the prompt init block; an engine added with
   `nx install` gets it at the next `nx upgrade` or `nx profile regenerate`, as before `nx prompt`. (#140)
+- **Shipped `CHANGELOG.md` entries are not rewritten** - a released version's bullets record what was true when it
+  shipped; a later change gets its own bullet. (#141)
+- **`release-auto`'s optional review skills gate their own layers** - without `address-pr-review`, `integration`
+  reads only the labelled workflows, as before the PR checks were added; that is not a missed gate.
+  (#141)
+- **`release-auto`'s headless second-opinion passes `--timeout 540`** - a headless session cannot background the call,
+  and a foreground Bash call stops at 600 s; the 1200 s default is for the background run. (#141)
