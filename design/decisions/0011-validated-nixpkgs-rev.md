@@ -51,6 +51,10 @@ time someone runs `nx gc` (which is `nix profile wipe-history`).
   lag by up to a week by design. `nx upgrade --latest` is the opt-out, and it is
   the only path where the flake.lock restore matters, because it is the only one
   reaching for a revision no CI has built.
+- **A first install never falls back to HEAD.** When the validated revision
+  cannot be locked (retried once), setup stops: installing HEAD instead would
+  stick, because the never-downgrade guard below keeps every later upgrade on
+  it. An existing install keeps its lock and warns.
 - **Never downgrade.** `_nx_rev_is_downgrade` compares the candidate's
   `lastModified` against the locked one, so a user who moved ahead with
   `--latest` is not dragged back whenever the bump is blocked. Going back stays

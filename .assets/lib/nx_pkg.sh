@@ -123,6 +123,16 @@ function _nx_pkg_remove() {
   fi
 }
 
+# Run a nixpkgs lock command, retrying once: nix never resumes a partial
+# download, so a transfer cut short fails the whole lock and the next attempt
+# starts from zero. The caller's INT/TERM trap must exit, or a Ctrl-C (nix
+# exits 1 on it) would start the retry.
+function _nx_lock_retry() {
+  "$@" && return 0
+  printf "\e[33mflake %s failed - retrying once...\e[0m\n" "$3" >&2
+  "$@"
+}
+
 function _nx_pkg_upgrade() {
   local _want_latest=false _arg
   for _arg in "$@"; do
@@ -198,21 +208,28 @@ function _nx_pkg_upgrade() {
     # nix writes progress (the live progress bar and per-path "copying path"
     # lines) to stderr; let it through so the user sees what's happening
     # during the network-bound flake update.
+    local _not_applied=""
     case "$_mode" in
     pinned)
       printf "\e[96mpinning nixpkgs to %s (nx pin)\e[0m\n" "$_rev"
-      nix flake lock --override-input nixpkgs "github:nixos/nixpkgs/$_rev" "$_NX_ENV_DIR" ||
+      _nx_lock_retry nix flake lock --override-input nixpkgs "github:nixos/nixpkgs/$_rev" "$_NX_ENV_DIR" || {
         printf "\e[33mflake lock failed - using existing lock\e[0m\n" >&2
+        _not_applied="${_rev:0:12}"
+      }
       ;;
     validated)
       printf "\e[96musing validated nixpkgs %s\e[0m\n" "${_rev:0:12}"
-      nix flake lock --override-input nixpkgs "github:nixos/nixpkgs/$_rev" "$_NX_ENV_DIR" ||
+      _nx_lock_retry nix flake lock --override-input nixpkgs "github:nixos/nixpkgs/$_rev" "$_NX_ENV_DIR" || {
         printf "\e[33mflake lock failed - using existing lock\e[0m\n" >&2
+        _not_applied="${_rev:0:12}"
+      }
       ;;
     latest)
       printf "\e[33musing nixpkgs-unstable HEAD - not validated by CI\e[0m\n"
-      nix flake update --flake "$_NX_ENV_DIR" ||
+      _nx_lock_retry nix flake update --flake "$_NX_ENV_DIR" || {
         printf "\e[33mflake update failed (network issue?) - using existing lock\e[0m\n" >&2
+        _not_applied="nixpkgs-unstable HEAD"
+      }
       ;;
     *)
       printf "\e[33mno validated revision found - keeping the current lock\e[0m\n" >&2
@@ -220,7 +237,13 @@ function _nx_pkg_upgrade() {
       ;;
     esac
 
-    nix profile upgrade nix-env && exit 0
+    if nix profile upgrade nix-env; then
+      if [ -n "$_not_applied" ]; then
+        printf "\e[93;1m%s\e[0m\n" "$(_nx_rev_not_applied_msg "$_NX_ENV_DIR" "$_not_applied")" >&2
+        printf "\e[93mrun nx upgrade%s to retry the download\e[0m\n" "$([ "$_mode" = latest ] && printf ' --latest')" >&2
+      fi
+      exit 0
+    fi
     printf "\e[31mnix profile upgrade failed\e[0m\n" >&2
     if [ -n "$_lock_backup" ]; then
       _nx_lock_restore "$_NX_ENV_DIR" "$_lock_backup"

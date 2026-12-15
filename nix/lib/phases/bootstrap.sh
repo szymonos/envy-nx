@@ -420,11 +420,13 @@ BOOTSTRAP
     if [[ ! -f "$ENV_DIR/flake.lock" ]]; then
       # shellcheck source=../../../.assets/lib/nx_rev.sh
       source "$SCRIPT_ROOT/.assets/lib/nx_rev.sh"
-      local _rev
+      local _rev _rc=0
       _rev="$(_nx_rev_resolve "$ENV_DIR" false)"
       case "$_rev" in *" "*)
-        _io_nix flake lock --override-input nixpkgs "github:nixos/nixpkgs/${_rev#* }" "$ENV_DIR" ||
-          warn "flake lock failed - resolving nixpkgs-unstable HEAD"
+        _rev="${_rev#* }"
+        _nix_profile_lock "flake lock" _io_nix flake lock \
+          --override-input nixpkgs "github:nixos/nixpkgs/$_rev" "$ENV_DIR" || _rc=$?
+        [[ $_rc -eq 0 ]] || _nix_profile_lock_failed "$_rc" "${_rev:0:12}"
         ;;
       esac
     fi

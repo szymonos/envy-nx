@@ -3,8 +3,8 @@
 # shellcheck disable=SC2154  # ENV_DIR, upgrade_latest, SCRIPT_ROOT - set by bootstrap phase
 #
 # Reads:  ENV_DIR, DEV_ENV_DIR, upgrade_latest, SCRIPT_ROOT, NIX_ENV_TLS_PROBE_URL
-# Writes: NX_REV_MODE, NX_REV_SHA, NX_LOCK_BACKUP, _ir_error, NIX_SSL_CERT_FILE,
-#         SSL_CERT_FILE
+# Writes: NX_REV_MODE, NX_REV_SHA, NX_LOCK_BACKUP, NX_REV_WARNING, _ir_error,
+#         NIX_SSL_CERT_FILE, SSL_CERT_FILE
 
 # Resolve which nixpkgs revision this run should lock, using the same ladder as
 # `nx upgrade` (.assets/lib/nx_rev.sh). Both entry points must agree - if they
@@ -35,6 +35,7 @@ phase_nix_profile_print_mode() {
 
 phase_nix_profile_update_flake() {
   NX_LOCK_BACKUP=""
+  NX_REV_WARNING=""
   if [[ -f "$ENV_DIR/flake.lock" ]]; then
     # Refuse to move backwards on an existing install. Mirrors the same guard
     # in _nx_pkg_upgrade: a user who moved ahead with --latest must not be
@@ -59,22 +60,74 @@ phase_nix_profile_update_flake() {
     # `nix profile add` resolves nixpkgs-unstable HEAD, which no CI has built.
     return 0
   fi
-  # nix writes progress (the live progress bar and per-path "copying path"
-  # lines) to stderr; let it through so the user sees what's happening
-  # during the network-bound flake update.
+  local _rc=0 _target=""
   case "$NX_REV_MODE" in
   pinned | validated)
-    _io_nix flake lock --override-input nixpkgs "github:nixos/nixpkgs/$NX_REV_SHA" "$ENV_DIR" ||
-      warn "flake lock failed - using existing lock"
+    _target="${NX_REV_SHA:0:12}"
+    _nix_profile_lock "flake lock" _io_nix flake lock \
+      --override-input nixpkgs "github:nixos/nixpkgs/$NX_REV_SHA" "$ENV_DIR" || _rc=$?
     ;;
   latest)
-    _io_nix flake update --flake "$ENV_DIR" ||
-      warn "flake update failed (network issue?) - using existing lock"
+    _target="nixpkgs-unstable HEAD"
+    _nix_profile_lock "flake update" _io_nix flake update --flake "$ENV_DIR" || _rc=$?
     ;;
   *)
     warn "no validated nixpkgs revision found - keeping the current lock"
     ;;
   esac
+  [[ $_rc -eq 0 ]] || _nix_profile_lock_failed "$_rc" "$_target"
+}
+
+# $1 exit code of _nix_profile_lock, $2 the target that was not applied.
+# An existing install keeps its lock and warns. A first install stops: falling
+# back would install nixpkgs-unstable HEAD, which the never-downgrade guard then
+# keeps, so no retry could reach the validated revision.
+_nix_profile_lock_failed() {
+  # The EXIT trap in nix/setup.sh restores the lock backup.
+  [[ $1 -eq 130 ]] && exit 130
+  if [[ ! -f "$ENV_DIR/flake.lock" ]]; then
+    _ir_error="could not lock nixpkgs $2"
+    err "$_ir_error - re-run setup to retry the download"
+    exit 1
+  fi
+  NX_REV_WARNING="$(_nx_rev_not_applied_msg "$ENV_DIR" "$2")"
+  warn "$NX_REV_WARNING - using existing lock"
+}
+
+# Run a nixpkgs lock command, retrying once: nix never resumes a partial
+# download, so a transfer cut short fails the whole lock and the next attempt
+# starts from zero.
+# nix draws its progress bar only when stderr is a terminal (--log-format bar
+# does not override that), so the first attempt streams straight through. The
+# retry is teed: its error decides the outcome and is copied into setup.log.
+# nix exits 1 on Ctrl-C, so the trap is what keeps an interrupt from starting
+# the retry; it returns 130 then.
+# $1 label for messages, $2.. the command.
+_nix_profile_lock() {
+  local _label="$1" _int=false _rc=0 _err
+  shift
+  trap '_int=true' INT TERM
+  "$@" || _rc=$?
+  if [[ $_rc -ne 0 && "$_int" == "false" ]]; then
+    warn "$_label failed - retrying once..."
+    _err="$(mktemp)"
+    _rc=0
+    (
+      set -o pipefail
+      "$@" 2>&1 1>&3 | tee "$_err" >&2
+    ) 3>&1 || _rc=$?
+    if [[ $_rc -ne 0 && "$_int" == "false" && -n "${_SETUP_LOG_FILE:-}" ]]; then
+      # progress redraws end in \r, not \n
+      printf '%s|WARNING|%s|<%s>%s: %s failed: %s\n' "$(date +'%Y-%m-%d %H:%M:%S')" \
+        "${BASH_SOURCE[0]##*/}:$LINENO" "${_ir_phase:-main}" "${FUNCNAME[0]}" "$_label" \
+        "$(tr '\r' '\n' <"$_err" | sed '/^[[:space:]]*$/d' | tail -n 5 | tr -s ' \n' ' ')" \
+        >>"$_SETUP_LOG_FILE"
+    fi
+    rm -f "$_err"
+  fi
+  trap - INT TERM
+  [[ "$_int" == "true" ]] && return 130
+  return $_rc
 }
 
 phase_nix_profile_apply() {

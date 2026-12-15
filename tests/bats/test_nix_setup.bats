@@ -968,6 +968,104 @@ _scope_pkgs() {
   [[ "$output" == *"flake lock failed"* ]]
 }
 
+@test "nix_profile: update_flake retries a failed lock once and names both revisions" {
+  : >"$BATS_TEST_TMPDIR/nix.log"
+  _write_flake_lock 1000000000
+  _io_nix() {
+    echo "nix $*" >>"$BATS_TEST_TMPDIR/nix.log"
+    echo "error: download stalled" >&2
+    return 1
+  }
+  _SETUP_LOG_FILE="$BATS_TEST_TMPDIR/setup.log"
+  NX_REV_MODE="validated"
+  NX_REV_SHA="5845f98838c97f955775009bea141c8e442b692c"
+  phase_nix_profile_update_flake 2>/dev/null
+  [[ "$(grep -c 'flake lock' "$BATS_TEST_TMPDIR/nix.log")" -eq 2 ]]
+  [[ "$NX_REV_WARNING" == "nixpkgs not upgraded: could not lock 5845f98838c9 - still on locked000" ]]
+  grep -q 'WARNING|.*flake lock failed: error: download stalled' "$_SETUP_LOG_FILE"
+}
+
+@test "nix_profile: update_flake stops a first install whose lock fails twice" {
+  : >"$BATS_TEST_TMPDIR/nix.log"
+  rm -f "$TEST_ENV_DIR/flake.lock"
+  _io_nix() {
+    echo "nix $*" >>"$BATS_TEST_TMPDIR/nix.log"
+    return 1
+  }
+  NX_REV_MODE="validated"
+  NX_REV_SHA="5845f98838c97f955775009bea141c8e442b692c"
+  run phase_nix_profile_update_flake
+  [[ "$status" -eq 1 ]]
+  [[ "$output" == *"could not lock nixpkgs 5845f98838c9 - re-run setup"* ]]
+  [[ "$(grep -c 'flake lock' "$BATS_TEST_TMPDIR/nix.log")" -eq 2 ]]
+}
+
+@test "bootstrap: install_jq stops a first install whose validated lock fails twice" {
+  : >"$BATS_TEST_TMPDIR/nix.log"
+  rm -f "$TEST_ENV_DIR/flake.lock"
+  printf '{"rev":"5845f98838c97f955775009bea141c8e442b692c","lastModified":2}\n' >"$TEST_ENV_DIR/nixpkgs_rev.json"
+  command() {
+    [[ "$*" == "-v jq" ]] && return 1
+    builtin command "$@"
+  }
+  _io_nix() {
+    echo "nix $*" >>"$BATS_TEST_TMPDIR/nix.log"
+    [[ "$1" != "flake" ]]
+  }
+  run phase_bootstrap_install_jq
+  [[ "$status" -eq 1 ]]
+  [[ "$output" == *"could not lock nixpkgs 5845f98838c9"* ]]
+  [[ "$(grep -c 'flake lock' "$BATS_TEST_TMPDIR/nix.log")" -eq 2 ]]
+  ! grep -q 'profile add' "$BATS_TEST_TMPDIR/nix.log"
+}
+
+@test "nix_profile: update_flake leaves no warning when the retry succeeds" {
+  : >"$BATS_TEST_TMPDIR/nix.log"
+  _write_flake_lock 1000000000
+  _io_nix() {
+    echo "nix $*" >>"$BATS_TEST_TMPDIR/nix.log"
+    [[ "$(wc -l <"$BATS_TEST_TMPDIR/nix.log")" -gt 1 ]]
+  }
+  NX_REV_MODE="pinned"
+  NX_REV_SHA="abc123"
+  phase_nix_profile_update_flake 2>/dev/null
+  [[ "$(grep -c 'flake lock' "$BATS_TEST_TMPDIR/nix.log")" -eq 2 ]]
+  [[ -z "$NX_REV_WARNING" ]]
+}
+
+@test "nix_profile: update_flake does not retry after a Ctrl-C" {
+  : >"$BATS_TEST_TMPDIR/nix.log"
+  _write_flake_lock 1000000000
+  # nix turns SIGINT into a plain exit 1; the shell still receives the signal.
+  _io_nix() {
+    echo "nix $*" >>"$BATS_TEST_TMPDIR/nix.log"
+    sh -c 'kill -INT $PPID'
+    return 1
+  }
+  NX_REV_MODE="latest"
+  NX_REV_SHA=""
+  run phase_nix_profile_update_flake
+  [[ "$status" -eq 130 ]]
+  [[ "$(grep -c 'flake update' "$BATS_TEST_TMPDIR/nix.log")" -eq 1 ]]
+}
+
+@test "summary: prints the unapplied revision, even with --quiet-summary" {
+  NX_REV_WARNING="nixpkgs not upgraded: could not lock 5845f98838c9 - still on 9166c1c574e3"
+  _mode="upgrade"
+  platform="Linux"
+  _scope_sorted=(shell)
+  quiet_summary="false"
+  run phase_summary_print
+  [[ "$output" == *"could not lock 5845f98838c9 - still on 9166c1c574e3"* ]]
+  [[ "$output" == *"nx upgrade"* ]]
+  quiet_summary="true"
+  run phase_summary_print
+  [[ "$output" == *"could not lock 5845f98838c9"* ]]
+  NX_REV_WARNING=""
+  run phase_summary_print
+  [[ -z "$output" ]]
+}
+
 @test "nix_profile: mitm_probe calls cert_intercept on TLS failure (cert cause confirmed by bypass probe)" {
   HOME="$TEST_HOME"
   NIX_ENV_TLS_PROBE_URL="https://example.com"

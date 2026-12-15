@@ -55,6 +55,22 @@ function _nx_rev_locked_epoch() {
   sed -n 's/.*"lastModified"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' "$_lock" | head -1
 }
 
+# One-line warning for a run whose nixpkgs lock failed and kept the old lock.
+# $1 env dir, $2 the target that was not applied (short sha or a label).
+# Without a flake.lock, `nix profile add` resolves nixpkgs-unstable HEAD.
+function _nx_rev_not_applied_msg() {
+  local _lock="$1/flake.lock" _cur=""
+  if [ -f "$_lock" ]; then
+    if command -v jq >/dev/null 2>&1; then
+      _cur="$(jq -r '.nodes.nixpkgs.locked.rev // empty' "$_lock" 2>/dev/null)"
+    elif [ "$(grep -c '"rev"' "$_lock" 2>/dev/null)" = "1" ]; then
+      _cur="$(sed -n 's/.*"rev"[[:space:]]*:[[:space:]]*"\([0-9a-zA-Z]*\)".*/\1/p' "$_lock")"
+    fi
+  fi
+  _cur="${_cur:0:12}"
+  printf 'nixpkgs not upgraded: could not lock %s - still on %s\n' "$2" "${_cur:-nixpkgs-unstable HEAD}"
+}
+
 # Resolve the revision this machine should move to.
 #
 # $1 env dir, $2 "true" when the caller passed --latest.
