@@ -53,8 +53,11 @@ FINDINGS_DIR = STATE_DIR / "findings"
 CLI = ".claude/skills/review/scripts/review.py"
 
 # second-opinion is installed per user, not vendored here; without it the
-# charter-driven reviewer runs alone.
-BRIEF_SCRIPT = Path.home() / ".claude/skills/second-opinion/scripts/review_brief.py"
+# charter-driven reviewer runs alone. release-auto's review_skills finds it.
+sys.path.insert(0, str(REPO / ".claude/skills/release-auto/scripts"))
+from review_skills import candidates, skill_dir  # noqa: E402
+
+BRIEF_SCRIPT = skill_dir("second-opinion") / "scripts" / "review_brief.py"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 EXIT_OK, EXIT_ERR, EXIT_USAGE, EXIT_GATE = 0, 1, 2, 10
@@ -499,7 +502,8 @@ def cmd_second_opinion(args: argparse.Namespace) -> int:
     state = load_state()
     out = REPO / FINDINGS_DIR / "second-opinion.json"
     if not BRIEF_SCRIPT.is_file():
-        return _skip_second_opinion(out, "second-opinion not installed")
+        searched = ", ".join(str(c) for c in candidates("second-opinion"))
+        return _skip_second_opinion(out, f"second-opinion not installed in {searched}")
     manifest = load_manifest()
     files = owned_files(state["shard"], tracked_files(), manifest)
     base = git("commit-tree", EMPTY_TREE, "-m", "empty base for a standing review")
