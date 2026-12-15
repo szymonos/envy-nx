@@ -4,7 +4,7 @@
 #   quiet_summary, platform, _scope_sorted - set by bootstrap/platform phases
 #
 # Reads:  remove_scopes, any_scope, quiet_summary,
-#         platform, _scope_sorted
+#         platform, _scope_sorted, NX_REV_WARNING, upgrade_latest
 # Writes: _mode
 
 phase_summary_detect_mode() {
@@ -17,8 +17,21 @@ phase_summary_detect_mode() {
   fi
 }
 
+# Printed even with --quiet-summary: the caller's own summary cannot know the
+# nixpkgs lock failed.
+_summary_rev_warning() {
+  [[ -n "${NX_REV_WARNING:-}" ]] || return 0
+  local _retry="nx upgrade"
+  [[ "${upgrade_latest:-false}" == "true" ]] && _retry="nx upgrade --latest"
+  printf "\e[93;1m%s\e[0m\n" "$NX_REV_WARNING"
+  printf "\e[93mThe download or lock failed, so the old revision was kept. Run \e[4m%s\e[24m to retry.\e[0m\n" "$_retry"
+}
+
 phase_summary_print() {
-  [[ "$quiet_summary" == "true" ]] && return 0
+  if [[ "$quiet_summary" == "true" ]]; then
+    _summary_rev_warning
+    return 0
+  fi
 
   printf "\n\e[95;1m<< Setup completed successfully >>\e[0m\n"
   if [[ "$_mode" == "remove" ]]; then
@@ -26,6 +39,7 @@ phase_summary_print() {
   else
     printf "\e[90mPlatform: %s | Mode: %s | Scopes: %s\e[0m\n" "$platform" "$_mode" "${_scope_sorted[*]}"
   fi
+  _summary_rev_warning
   local invoking_shell
   invoking_shell="$(ps -o comm= -p "$PPID" 2>/dev/null | sed 's/^-//')" || true
   invoking_shell="${invoking_shell:-$(basename "$SHELL")}"

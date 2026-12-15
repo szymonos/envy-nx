@@ -107,7 +107,7 @@ The one command to bring packages up to date, like `brew upgrade`: it pulls the 
 nx upgrade --latest              # nixpkgs-unstable HEAD instead - not validated by CI
 ```
 
-If `nx pin` is set, the upgrade locks to the pinned revision. It never moves backwards: after `--latest`, plain upgrades wait until the validated revision catches up. If the network is unreachable, the existing lock is kept and the upgrade is reported as a warning rather than a failure. If the upgrade fails or is interrupted, the previous `flake.lock` is restored, so you stay on the last working revision.
+If `nx pin` is set, the upgrade locks to the pinned revision. It never moves backwards: after `--latest`, plain upgrades wait until the validated revision catches up. If the nixpkgs download fails, it is retried once; if it fails again, the existing lock is kept and the upgrade ends with a warning naming the revision still in use, rather than a failure. If the upgrade fails or is interrupted, the previous `flake.lock` is restored, so you stay on the last working revision.
 
 Without the source repo on disk, `nx upgrade` still works: it upgrades packages in place to the revision synced last.
 

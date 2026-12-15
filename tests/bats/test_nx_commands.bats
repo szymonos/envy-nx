@@ -313,6 +313,44 @@ EOF
   [[ "$output" == *"unknown flag"* ]]
 }
 
+# -- upgrade: failed lock ------------------------------------------------------
+
+# Fails `flake lock` the first $1 times it runs; everything else succeeds.
+_stub_nix_fail_lock() {
+  cat >"$TEST_DIR/bin/nix" <<EOF
+#!/bin/sh
+echo "\$@" >>"$TEST_DIR/nix.log"
+case "\$*" in
+"flake lock"*) [ "\$(grep -c '^flake lock' "$TEST_DIR/nix.log")" -gt $1 ] || exit 1 ;;
+esac
+exit 0
+EOF
+  chmod +x "$TEST_DIR/bin/nix"
+  : >"$TEST_DIR/nix.log"
+}
+
+@test "upgrade retries a failed lock once and warns at the end that it stayed behind" {
+  _stub_nix_fail_lock 2
+  _write_lock 1000000000
+  _write_rev validatedrev 2000000000
+  run nx upgrade
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"flake lock failed - retrying once"* ]]
+  [[ "$output" == *"nixpkgs not upgraded: could not lock validatedrev - still on locked000"* ]]
+  [[ "$output" == *"run nx upgrade to retry"* ]]
+  [ "$(grep -c '^flake lock' "$TEST_DIR/nix.log")" -eq 2 ]
+}
+
+@test "upgrade prints no warning when the retried lock succeeds" {
+  _stub_nix_fail_lock 1
+  _write_lock 1000000000
+  _write_rev validatedrev 2000000000
+  run nx upgrade
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"retrying once"* ]]
+  [[ "$output" != *"not upgraded"* ]]
+}
+
 # -- upgrade: transactional failure -------------------------------------------
 
 @test "upgrade restores the previous flake.lock when profile upgrade fails" {
