@@ -5,6 +5,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.34.2] - 2026-12-15
+
+### Changed
+
+- A first install that cannot download the validated nixpkgs revision now stops with an error instead of installing unvalidated nixpkgs-unstable HEAD; re-running setup retries the download.
+
+### Fixed
+
+- A setup or `nx upgrade` that cannot download the validated nixpkgs revision now retries once, then ends with a warning naming the revision still in use, the one not applied, and how to retry.
+- Setup now keeps the nix error from that retry in `setup.log`, so the cause of a failed nixpkgs download survives the run.
+
 ## [1.34.1] - 2026-12-15
 
 ### Changed

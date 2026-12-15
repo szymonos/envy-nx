@@ -146,3 +146,5 @@ cross-version upgrade walk.
   (#141)
 - **`release-auto`'s headless second-opinion passes `--timeout 540`** - a headless session cannot background the call,
   and a foreground Bash call stops at 600 s; the 1200 s default is for the background run. (#141)
+- **The repo-less `nx upgrade` fallback writes no `setup.log`** - it never runs `nix/setup.sh`, which owns that log;
+  its nix errors reach the terminal only. Persisting them there is not a missed requirement. (#142)
