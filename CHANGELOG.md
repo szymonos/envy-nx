@@ -5,6 +5,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.34.0] - 2026-12-15
+
+Switching the prompt theme no longer means a full setup run: `nx prompt` swaps the oh-my-posh or starship theme in about a second, and starship gallery presets now work alongside the bundled themes.
+
+### Added
+
+- `nx prompt omp <theme>` and `nx prompt starship <theme>` switch the prompt theme in about a second, without running the full setup or any nix command.
+- `nx prompt list` shows the bundled and gallery themes for each prompt engine, and `nx prompt` alone shows the installed engine and its theme file.
+- `--starship-theme` accepts any starship preset (`tokyo-night`, `gruvbox-rainbow`, `pure-preset`, ...) besides the bundled themes, in `nx prompt` and `nx setup` alike.
+
+### Changed
+
+- Validated nixpkgs revision advanced to `9166c1c574e3` - built with every scope and installed end-to-end on Linux and macOS before landing.
+- Bumped pinned pre-commit hooks (`ruff-pre-commit` v0.17.7, `cspell-cli` v10.7.0, `pre-commit-shfmt` v3.15.0-1) and refreshed transitive dependencies in `uv.lock`.
+
+### Fixed
+
+- Tab completion for `--omp-theme` and `--starship-theme` offers every bundled theme, adding `nerdplain`, `omp_base` and `omp_nerd`.
+
 ## [1.33.3] - 2026-11-20
 
 ### Fixed
