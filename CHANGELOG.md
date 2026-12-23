@@ -5,6 +5,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.35.0] - 2026-12-23
+
+The WSL install no longer depends on another repository: PowerShell 7 comes straight from Microsoft's installer, and the vendored `do-common` module gains a DNS-over-HTTPS resolver.
+
+### Added
+
+- The vendored `do-common` PowerShell module adds `Resolve-DnsOverHttps`, which resolves a DNS name over HTTPS to get around local or corporate DNS interception.
+
+### Changed
+
+- `wsl/wsl_install.ps1` installs a missing PowerShell 7 on the Windows host with Microsoft's installer directly, instead of cloning the `szymonos/powershell-scripts` repository.
+
+### Removed
+
+- The WSL bootstrap no longer sets up the Windows-side PowerShell profile, oh-my-posh, posh-git or the `do-common`/`do-win` modules on the Windows host.
+
 ## [1.34.3] - 2026-12-15
 
 ### Fixed
