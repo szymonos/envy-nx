@@ -114,7 +114,7 @@ repos:
       - id: trailing-whitespace
         exclude: \.md$
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.7
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         types_or: [python, pyi]
@@ -124,7 +124,7 @@ repos:
         types_or: [python, pyi]
         files: ^(tests|\.claude/skills)/
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: v0.24.2
+    rev: v0.25.0
     hooks:
       - id: markdownlint-cli2
         args: ["--fix"]
@@ -158,7 +158,7 @@ repos:
       - id: shfmt
         exclude: \.zsh$
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.11.0.1-1
+    rev: v0.12.0.1
     hooks:
       - id: shellcheck
         args: ["--severity=warning"]
