@@ -4,17 +4,17 @@ This tool provisions developer environments - if it breaks, developers cannot wo
 
 ## By the numbers
 
-| Metric                       | Value                                                                       |
-| ---------------------------- | --------------------------------------------------------------------------- |
-| Unit test files              | 53 (39 bats + 11 Pester + 3 pytest)                                         |
-| Individual test cases        | 1,234 (890 bats + 193 Pester + 151 pytest)                                  |
-| Test code                    | 17,400+ lines                                                               |
-| Custom pre-commit hooks      | 17 local hooks                                                              |
-| Pre-commit checks per commit | 29 hooks                                                                    |
-| CI workflows                 | 7 (preflight, CodeQL, Linux, macOS, upgrade walk, release, docs)            |
-| CI matrix axes               | 5 (Linux daemon, Linux rootless, Linux tarball, macOS Sequoia, macOS Tahoe) |
-| Platforms validated per PR   | macOS (bash 3.2 + BSD), Ubuntu (bash 5 + GNU)                               |
-| Standing review shards       | 14 charter-driven, every tracked file owned, manual `/review` trigger       |
+| Metric                       | Value                                                                 |
+| ---------------------------- | --------------------------------------------------------------------- |
+| Unit test files              | 53 (39 bats + 11 Pester + 3 pytest)                                   |
+| Individual test cases        | 1,234 (890 bats + 193 Pester + 151 pytest)                            |
+| Test code                    | 17,400+ lines                                                         |
+| Custom pre-commit hooks      | 17 local hooks                                                        |
+| Pre-commit checks per commit | 29 hooks                                                              |
+| CI workflows                 | 7 (preflight, CodeQL, Linux, macOS, upgrade walk, release, docs)      |
+| CI matrix axes               | 4 (Linux daemon, Linux rootless, Linux tarball, macOS 27)             |
+| Platforms validated per PR   | macOS (bash 3.2 + BSD), Ubuntu (bash 5 + GNU)                         |
+| Standing review shards       | 14 charter-driven, every tracked file owned, manual `/review` trigger |
 
 ## Why these standards exist
 
@@ -36,7 +36,7 @@ Backpressure helps human reviewers - a CI failure on the first push is cheaper t
 
 The checks downstream exist to enforce four invariants. Reading them first makes the rest of the page easier to navigate - every hook, test, and CI workflow is defending one of these.
 
-**Bash 3.2 compatibility.** Nix-path scripts must run on macOS's stock bash 3.2 (no `mapfile`, no `declare -A`, no `${var,,}`, no `declare -n`, no negative array indices). Enforced by `check_bash32.py` at commit time and re-validated on macOS Sequoia in CI - the scan covers 14 categories of bash 4+ constructs and rejects with line numbers.
+**Bash 3.2 compatibility.** Nix-path scripts must run on macOS's stock bash 3.2 (no `mapfile`, no `declare -A`, no `${var,,}`, no `declare -n`, no negative array indices). Enforced by `check_bash32.py` at commit time and re-validated on macOS 27 in CI - the scan covers 14 categories of bash 4+ constructs and rejects with line numbers.
 
 **Scope consistency.** A scope is a four-tuple: `scopes.json` definition, `nix/scopes/<name>.nix` package list, dependency declarations, and `# bins:` binary declarations. `validate_scopes.py` rejects any partial addition - the four artifacts must agree before commit, not after a runtime failure on a developer's machine.
 
@@ -106,7 +106,7 @@ Local checks catch what the developer can iterate on quickly; CI re-runs them in
 | `repo_checks.yml`       | every PR (auto)                   | Re-runs the full pre-commit hook set against the PR diff in a clean Ubuntu image (catches "works on my machine" gaps, missing dependencies, hooks the developer skipped). Builds the docs with `mkdocs build --strict` -- broken cross-references fail the PR.       |
 | CodeQL                  | every PR + push to main           | Static security analysis on Python (custom hooks under `tests/hooks/`) and on the GitHub Actions workflows themselves. Catches injection patterns, unsafe interpolations, secret leakage, and workflow-side privilege escalation that no shell linter would surface. |
 | `test_linux.yml`        | label `test:integration` + manual | Full provisioning matrix on real Ubuntu runners across the two Nix install modes: `daemon` (multi-user, WSL / bare-metal / managed-Mac scenario) and `no-daemon` (rootless / Coder scenario). Plus the tarball-mode job for installs without `.git` history.         |
-| `test_macos.yml`        | label `test:integration` + manual | Full provisioning matrix on macOS Sequoia (the bash 3.2 + BSD baseline) and macOS Tahoe (forward-compat signal). The single most expensive backstop for the bash 3.2 portability rule.                                                                               |
+| `test_macos.yml`        | label `test:integration` + manual | Full provisioning matrix on macOS 27 (the bash 3.2 + BSD baseline). The single most expensive backstop for the bash 3.2 portability rule.                                                                                                                            |
 | `test_upgrade_walk.yml` | weekly cron + manual              | Cross-version upgrade walk -- see below. Asynchronous because no PR should pay for it, but it bisects upgrade regressions before users hit them.                                                                                                                     |
 | `release.yml`           | tag push                          | Builds and publishes the release artifacts on tag. Validates that the tag exists on `main` and that `CHANGELOG.md` has a matching section.                                                                                                                           |
 | `docs-gh-pages.yml`     | push to main                      | Publishes the rendered docs site. Doubles as a second `mkdocs build --strict` run on the merged tree.                                                                                                                                                                |
@@ -115,7 +115,7 @@ Integration tests are gated by a `test:integration` label rather than running on
 
 ### Integration matrix
 
-The Linux + macOS workflows together exercise five real-OS axes in parallel:
+The Linux + macOS workflows together exercise four real-OS axes in parallel:
 
 ```mermaid
 flowchart LR
@@ -126,11 +126,10 @@ flowchart LR
     end
 
     subgraph "macOS CI"
-        MS["macOS Sequoia<br/>bash 3.2 + BSD"]
-        MT["macOS Tahoe<br/>forward-compat signal"]
+        MS["macOS 27<br/>bash 3.2 + BSD"]
     end
 
-    LD & LN & LT & MS & MT --> V["Verify"]
+    LD & LN & LT & MS --> V["Verify"]
 
     V --> V1["Scope binaries on PATH"]
     V --> V2["nx doctor --strict"]
