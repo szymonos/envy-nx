@@ -402,7 +402,7 @@ Many enterprise environments use MITM TLS inspection proxies. Three ways tools b
 
 `ca-bundle.crt` and `ca-custom.crt` are managed independently - one is not gated on the other:
 
-- `ca-bundle.crt` is the **full trust store** for nix tools. `build_ca_bundle` always runs each setup, regardless of MITM presence: Linux/WSL symlinks `/etc/ssl/certs/ca-certificates.crt`; macOS dumps `SystemRootCertificates` + `System.keychain` (atomic via mktemp+mv).
+- `ca-bundle.crt` is the **full trust store** for nix tools. `build_ca_bundle` always runs each setup, regardless of MITM presence: Linux/WSL symlinks `/etc/ssl/certs/ca-certificates.crt`; macOS dumps `SystemRootCertificates` + `System.keychain` + `ca-custom.crt`, each certificate once - macOS curl (LibreSSL) rejects a bundle with repeats (atomic via mktemp+mv).
 - `ca-custom.crt` is the **proxy delta** - extra certs for tools that already trust the system store (notably Node via `NODE_EXTRA_CA_CERTS`). Only created when `phase_nix_profile_mitm_probe` confirms MITM via a nix-curl probe (isolated OpenSSL, immune to Keychain). On detection, `cert_intercept` extracts intermediate+root certs from the TLS chain into `ca-custom.crt`, then `build_ca_bundle` runs again so the macOS bundle picks up the appended custom certs.
 
 The probe is gated on `ca-custom.crt` existence (the cause), not `ca-bundle.crt` (the derivative). This avoids the failure mode where an existing `ca-bundle.crt` (e.g., a Keychain dump on macOS that happens to include the MITM cert) silently skipped the probe and left `ca-custom.crt` missing - leaving `NODE_EXTRA_CA_CERTS` unset and Node-based hooks failing with `SELF_SIGNED_CERT_IN_CHAIN`.
@@ -851,10 +851,10 @@ GitHub Actions workflows under `.github/workflows/` encode validated deployment 
 | -------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | `test_linux.yml`     | `ubuntu-latest`, `daemon`                  | Multi-user Nix install (WSL, bare-metal Linux, managed macOS via equivalent path)               |
 | `test_linux.yml`     | `ubuntu-latest`, `no-daemon`               | Single-user rootless Nix install. Covers Coder / devcontainer (no systemd, no root at runtime)  |
-| `test_macos.yml`     | `macos-26`                                 | Apple Silicon macOS via Determinate installer. Validates bash 3.2 + BSD sed constraints         |
-| `test_scope_env.yml` | `ubuntu-latest` (+ `macos-26` on dispatch) | Every scope enabled at once: `pkgs.buildEnv` package collisions and declared `# bins:` coverage |
+| `test_macos.yml`     | `xcode-27` (macOS 27)                      | Apple Silicon macOS via Determinate installer. Validates bash 3.2 + BSD sed constraints         |
+| `test_scope_env.yml` | `ubuntu-latest` (+ `xcode-27` on dispatch) | Every scope enabled at once: `pkgs.buildEnv` package collisions and declared `# bins:` coverage |
 | `repo_checks.yml`    | pre-commit hooks                           | `check_bash32`, `check_zsh_compat`, `validate_scopes`, ShellCheck, lint                         |
-| `release.yml`        | Full test matrix                           | Build tarball + SBOM + sign + publish (triggers on `v*` tags)                                   |
+| `release.yml`        | `ubuntu-latest` (macOS: PR run only)       | Build tarball + SBOM + sign + publish (triggers on `v*` tags)                                   |
 
 **Test-per-run assertions** (both integration workflows):
 
@@ -897,7 +897,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com) format and [
    - Validates four preconditions: branch is `main`, worktree is clean, local `HEAD == origin/main` (after `git fetch`), tag `vX.Y.Z` doesn't exist locally **or** on origin (catches the "forgot to add a new release section" mistake before the tarball is built).
    - Builds the tarball via `.assets/tools/build_release.sh`.
    - Prompts: `Tag vX.Y.Z at HEAD and push to origin? [y/N]`. Answer `y` to run `git tag -a` + `git push origin vX.Y.Z` (triggers `release.yml`); anything else prints the manual commands and exits cleanly so you can inspect the tarball first.
-4. `release.yml` runs the full test matrix, generates SBOM, signs artifacts via cosign, and publishes the GitHub Release.
+4. `release.yml` runs the Linux test matrix (macOS is covered by `test_macos.yml` on the release PR), generates SBOM, signs artifacts via cosign, and publishes the GitHub Release.
 
 ## 12. File reference
 

@@ -126,6 +126,6 @@ These are the most common contribution shapes. Each links to the full recipe in 
    - Validates: branch is `main`, worktree is clean, local `HEAD == origin/main`, tag `vX.Y.Z` doesn't exist locally **or** on origin (catches the "forgot to add a new release section" mistake before building).
    - Builds the tarball.
    - Prompts: `Tag vX.Y.Z at HEAD and push to origin? [y/N]`. Answer `y` to tag + push (triggers `release.yml`); anything else prints the manual `git tag` / `git push` commands and exits cleanly.
-4. `release.yml` runs the full test matrix, generates SBOM, signs artifacts, and publishes the GitHub Release.
+4. `release.yml` runs the Linux test matrix (check that the release PR's macOS run passed before tagging), generates SBOM, signs artifacts, and publishes the GitHub Release.
 
 See `ARCHITECTURE.md` §11 for the SemVer bump policy.
