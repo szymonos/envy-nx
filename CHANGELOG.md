@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.35.1] - 2026-12-28
+
+### Fixed
+
+- On macOS, `ca-bundle.crt` no longer lists a certificate twice when it is in both the Keychain and `ca-custom.crt`; the repeat made the system `curl` fail with `cert already in hash table`. Re-run `nix/setup.sh` to rebuild the bundle.
+
 ## [1.35.0] - 2026-12-23
 
 The WSL install no longer depends on another repository: PowerShell 7 comes straight from Microsoft's installer, and the vendored `do-common` module gains a DNS-over-HTTPS resolver.
