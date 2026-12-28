@@ -47,7 +47,7 @@ _emit_cert_header() {
 #        update-ca-certificates). `ln -sf` is idempotent.
 # macOS: exports trusted certificates from macOS Keychains (system roots +
 #        admin-installed corporate/proxy certs) and appends ca-custom.crt
-#        when present. Atomic via mktemp + mv.
+#        when present, each certificate once. Atomic via mktemp + mv.
 build_ca_bundle() {
   local cert_dir="$HOME/.config/certs"
   local custom_certs="$cert_dir/ca-custom.crt"
@@ -75,19 +75,29 @@ build_ca_bundle() {
     warn "  no system CA bundle found - ca-bundle.crt not created"
     ;;
   Darwin)
-    local bundle_tmp bundle_err _src_msg _kc_rc=0
+    local bundle_raw bundle_tmp bundle_err _src_msg _kc_rc=0
+    bundle_raw="$(mktemp)"
     bundle_tmp="$(mktemp)"
     bundle_err="$(mktemp)"
     # A locked, corrupt, or sandbox-restricted Keychain fails the export; one
     # failed export of two must not replace a complete bundle with a partial
     # one. An empty keychain exits 0.
-    security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain >"$bundle_tmp" 2>>"$bundle_err" || _kc_rc=1
-    security find-certificate -a -p /Library/Keychains/System.keychain >>"$bundle_tmp" 2>>"$bundle_err" || _kc_rc=1
+    security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain >"$bundle_raw" 2>>"$bundle_err" || _kc_rc=1
+    security find-certificate -a -p /Library/Keychains/System.keychain >>"$bundle_raw" 2>>"$bundle_err" || _kc_rc=1
     _src_msg="macOS Keychain"
     if [ -f "$custom_certs" ]; then
-      cat "$custom_certs" >>"$bundle_tmp"
+      cat "$custom_certs" >>"$bundle_raw"
       _src_msg="$_src_msg + ca-custom.crt"
     fi
+    # MDM-installed proxy roots are in both System.keychain and ca-custom.crt,
+    # and macOS curl (LibreSSL) rejects a bundle that repeats a certificate:
+    # "cert already in hash table". A repeat is dropped with its header lines.
+    awk '
+      { sub(/\r$/, ""); rec = rec $0 "\n" }
+      /^-----BEGIN CERTIFICATE-----/ { pem = ""; on = 1 }
+      on { pem = pem $0 }
+      /^-----END CERTIFICATE-----/ { if (!seen[pem]++) printf "%s", rec; rec = ""; on = 0 }
+    ' "$bundle_raw" >"$bundle_tmp" || _kc_rc=1
     if [ $_kc_rc -eq 0 ] && [ -s "$bundle_tmp" ]; then
       # Replace any prior file or stale symlink atomically.
       [ -L "$bundle_link" ] && rm -f "$bundle_link"
@@ -98,7 +108,7 @@ build_ca_bundle() {
       sed 's/^/  /' "$bundle_err" >&2
       rm -f "$bundle_tmp"
     fi
-    rm -f "$bundle_err"
+    rm -f "$bundle_raw" "$bundle_err"
     ;;
   esac
 }

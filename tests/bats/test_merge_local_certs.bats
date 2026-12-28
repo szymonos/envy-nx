@@ -201,6 +201,24 @@ _gen_cert() {
   [[ "$(cat "$bundle")" == "$first" ]]
 }
 
+@test "build_ca_bundle: cert in both Keychain and ca-custom.crt is written once" {
+  _gen_cert "$CERT_SRC/shared.crt" "shared-root"
+  _gen_cert "$CERT_SRC/zcustom.crt" "custom-only"
+  merge_local_certs "$CERT_SRC" 2>/dev/null
+  uname() { echo Darwin; }
+  security() {
+    [[ "$4" == *SystemRoot* ]] || cat "$CERT_SRC/shared.crt"
+    return 0
+  }
+
+  build_ca_bundle
+  local bundle="$TEST_HOME/.config/certs/ca-bundle.crt"
+  [[ "$(grep -c -- '-----BEGIN CERTIFICATE-----' "$bundle")" -eq 2 ]]
+  grep -q 'CN=custom-only' "$bundle"
+  # the dropped copy takes its header comment with it
+  run ! grep -q 'CN=shared-root' "$bundle"
+}
+
 @test "build_ca_bundle: empty Keychain export keeps the prior bundle and reports why" {
   mkdir -p "$TEST_HOME/.config/certs"
   printf 'prior\n' >"$TEST_HOME/.config/certs/ca-bundle.crt"
