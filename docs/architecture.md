@@ -344,7 +344,7 @@ For the parts of the system that can't be unit-tested in isolation, the project 
 - **Static hooks** at edit time - `check-bash32`, `check-zsh-compat`, `validate-scopes`, `check-nx-completions`, `check-nx-profile-parity`, ShellCheck.
 - **Runtime smoke tests** - `tests/bats/test_nx_zsh.bats` actually sources the `nx` CLI under zsh and exercises every dispatcher path (catches issues no static analyzer can - like the difference between bash and zsh array indexing).
 - **Docker integration tests** - `make test-nix` runs the full provisioning pass in a clean container and verifies binaries land on PATH, `install.json` records success, and `nx doctor --strict` passes.
-- **CI matrix** - `test_linux.yml` (daemon + rootless) and `test_macos.yml` (Sequoia + Tahoe) run the full setup, verify scope binaries, and assert idempotency on every PR.
+- **CI matrix** - `test_linux.yml` (daemon + rootless) and `test_macos.yml` (macOS 27) run the full setup, verify scope binaries, and assert idempotency on every PR.
 
 Coverage is not measured as a percentage - the policy is "every phase function, every `nx` verb, every doctor check has at least one test." See [Quality & Testing](standards.md) for the full breakdown.
 

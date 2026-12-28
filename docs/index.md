@@ -105,7 +105,7 @@ See [Customization](customization.md) for the full guide.
 | ----------------------- | --------------------------------------------------------------------------- |
 | Unit tests              | Bats (bash) and Pester (PowerShell) suites across 41 test files             |
 | Custom pre-commit hooks | 16 (bash 3.2 enforcer, scope validator, manifest-drift defenders, and more) |
-| CI matrix               | Ubuntu (daemon, rootless, tarball), macOS (Sequoia default, Tahoe opt-in)   |
+| CI matrix               | Ubuntu (daemon, rootless, tarball), macOS 27                                |
 | Idempotency             | Verified on every PR - second run produces identical results                |
 | Install provenance      | Every run writes `install.json` with version, scopes, status                |
 | Uninstall               | Two-phase cleanup with dry-run mode                                         |

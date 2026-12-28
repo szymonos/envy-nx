@@ -12,8 +12,9 @@ on:
       runner:
         description: "macOS runner"
         type: choice
-        default: macos-26
+        default: xcode-27
         options:
+          - xcode-27
           - macos-26
       scopes:
         description: "Scope flags for setup.sh (space-separated)"
@@ -37,7 +38,8 @@ jobs:
     # default on macOS), BSD sed, single-user Nix install. Passing this job is
     # the macOS compatibility guarantee.
     #
-    # Runner choice: macos-26 (Tahoe), the macOS version the org fleet runs.
+    # Runner choice: xcode-27, the label GitHub gives its macOS 27 image (there
+    # is no macos-27). macOS 27 is the version the org fleet runs.
     # Add the next major to the dispatch options as soon as GitHub publishes
     # its runner image, and make it the default when the fleet upgrades.
     # See ARCHITECTURE.md "CI pipelines and validated targets" for the full map.
@@ -47,8 +49,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.label.name == 'test:integration') ||
       (github.event_name == 'pull_request' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'test:integration'))
-    name: "nix/setup.sh on ${{ github.event.inputs.runner || 'macos-26' }}"
-    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
+    name: "nix/setup.sh on ${{ github.event.inputs.runner || 'xcode-27' }}"
+    runs-on: ${{ github.event.inputs.runner || 'xcode-27' }}
     timeout-minutes: 30
     env:
       NIX_CONFIG: "access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}"
