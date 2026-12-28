@@ -4,14 +4,13 @@ How to cut a release, what happens automatically, and how consumers verify artif
 
 ## Overview
 
-Releases follow [Semantic Versioning](https://semver.org/). A release is triggered by pushing a `v*` tag to the repository. The CI pipeline runs the full test matrix, builds a runtime-only tarball, generates an SBOM, signs everything with cosign, and publishes a GitHub Release with all artifacts attached.
+Releases follow [Semantic Versioning](https://semver.org/). A release is triggered by pushing a `v*` tag to the repository. The CI pipeline runs the Linux test matrix, builds a runtime-only tarball, generates an SBOM, signs everything with cosign, and publishes a GitHub Release with all artifacts attached.
 
 ```mermaid
 flowchart LR
     T["git tag -a v1.2.0"] --> P["git push origin v1.2.0"]
     P --> CI["CI: test matrix
-    Linux (daemon + rootless)
-    macOS (Sequoia)"]
+    Linux (daemon + rootless)"]
     CI --> B["Build tarball
     + SBOM + checksums"]
     B --> S["Cosign sign
@@ -112,15 +111,19 @@ The release workflow runs three jobs sequentially:
 
 ### Test matrix
 
-The full test suite runs unconditionally (not gated on PR labels like `test:integration`):
+The Linux tests run unconditionally (not gated on PR labels like `test:integration`):
 
 | Job          | Runner        | Nix method    | What it validates                                     |
 | ------------ | ------------- | ------------- | ----------------------------------------------------- |
 | `test-linux` | ubuntu-latest | Determinate   | Daemon mode: full scope install, `nx doctor --strict` |
 | `test-linux` | ubuntu-latest | `--no-daemon` | Rootless/Coder mode: same validation without systemd  |
-| `test-macos` | macos-26      | Determinate   | macOS: bash 3.2 + BSD sed, Keychain cert extraction   |
 
-All three must pass before the release job runs.
+Both must pass before the release job runs.
+
+macOS is not tested here: GitHub cancels a macOS job that gets no runner within 15 minutes, which would block publishing. `test_macos.yml` covers it on the release PR through the `test:integration` label.
+
+!!! warning "Check macOS before tagging"
+    Tag only when the release PR's macOS Integration Test passed on its final commit. Nothing in the release workflow checks it.
 
 ### Build
 
